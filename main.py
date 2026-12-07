@@ -3,6 +3,7 @@ import json
 import uuid
 import re
 import asyncio
+import math
 from pathlib import Path
 
 import httpx
@@ -15,14 +16,14 @@ import imageio_ffmpeg
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException
 from fastapi.responses import FileResponse, JSONResponse
 from starlette.background import BackgroundTask
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 # =====================================
 # SETTINGS
 # =====================================
 
-VERSION = "0.7.0"
+VERSION = "0.8.2"
 
 APP_NAME = "AVHA AI STUDIO"
 
@@ -86,6 +87,11 @@ class ContentRequest(BaseModel):
 class TTSRequest(BaseModel):
     text: str
     voice: str = "fa-IR-DilaraNeural"
+    speech_style: str = "friendly"
+    voice_tone: str = "warm"
+    accent: str = "standard"
+    rate_adjustment: int = Field(default=0, ge=-15, le=15)
+    pitch_adjustment: int = Field(default=0, ge=-10, le=10)
 
 
 class CorrectionRequest(BaseModel):
@@ -712,59 +718,116 @@ async def generate_content(request: ContentRequest):
 # TEXT TO SPEECH
 # =====================================
 
+TTS_SPEECH_STYLES = {
+    # Values are prosody presets supported by edge-tts (not proprietary SSML styles).
+    "neutral": {"label": "طبیعی", "rate": 0, "pitch": 0, "volume": 0},
+    "friendly": {"label": "دوستانه و صمیمی", "rate": 2, "pitch": 2, "volume": 0},
+    "formal": {"label": "رسمی و خبری", "rate": -8, "pitch": -1, "volume": 0},
+    "advertising": {"label": "تبلیغاتی و پرانرژی", "rate": 10, "pitch": 5, "volume": 4},
+    "storytelling": {"label": "قصه‌گویی و روایت", "rate": -3, "pitch": 2, "volume": 0},
+    "calm": {"label": "آرام و احساسی", "rate": -12, "pitch": -4, "volume": -2},
+    "energetic": {"label": "هیجانی و پرتحرک", "rate": 12, "pitch": 7, "volume": 3},
+}
+
+TTS_VOICE_TONES = {
+    "natural": {"label": "طبیعی", "rate": 0, "pitch": 0},
+    "warm": {"label": "گرم و دلنشین", "rate": -2, "pitch": -4},
+    "deep": {"label": "بم و قدرتمند", "rate": -2, "pitch": -12},
+    "bright": {"label": "شفاف و روشن", "rate": 1, "pitch": 8},
+    "soft": {"label": "نرم و لطیف", "rate": -7, "pitch": 2},
+}
+
+
+def to_tehrani_colloquial(text: str) -> str:
+    """Apply conservative Persian colloquial spellings for a Tehran-style delivery.
+
+    Edge TTS currently exposes Iranian Persian voices, not a separately selectable
+    Tehran-accent voice. This text normalization encourages colloquial pronunciation
+    but does not claim to change the underlying neural voice's regional accent.
+    """
+    replacements = (
+        ("نمی‌خواهید", "نمی‌خواید"),
+        ("می‌خواهید", "می‌خواید"),
+        ("نمی‌خواهیم", "نمی‌خوایم"),
+        ("می‌خواهیم", "می‌خوایم"),
+        ("نمی‌خواهند", "نمی‌خوان"),
+        ("می‌خواهند", "می‌خوان"),
+        ("نمی‌خواهم", "نمی‌خوام"),
+        ("می‌خواهم", "می‌خوام"),
+        ("نمی‌توانید", "نمی‌تونید"),
+        ("می‌توانید", "می‌تونید"),
+        ("نمی‌توانم", "نمی‌تونم"),
+        ("می‌توانم", "می‌تونم"),
+        ("نمی‌شود", "نمی‌شه"),
+        ("می‌شود", "می‌شه"),
+        ("می‌روم", "می‌رم"),
+        ("می‌رویم", "می‌ریم"),
+        ("آن‌ها", "اونا"),
+        ("آنها", "اونا"),
+        ("این‌ها", "اینا"),
+        ("اینها", "اینا"),
+        ("برای", "واسه"),
+    )
+    result = text
+    for source, target in replacements:
+        result = result.replace(source, target)
+    # In Persian conversational speech, the object marker «را» is commonly spoken «رو».
+    result = re.sub(r"(?<=\s)را(?=\s|[،.!؟؛:]|$)", "رو", result)
+    return result
+
+
 @app.post("/tts")
 async def text_to_speech(request: TTSRequest):
-
     text = request.text.strip()
 
     if not text:
-        raise HTTPException(
-            status_code=400,
-            detail="Text is empty"
-        )
+        raise HTTPException(status_code=400, detail="Text is empty")
     if len(text) > 10000:
         raise HTTPException(status_code=413, detail="Text is too long")
 
-    voices = [
-        "fa-IR-DilaraNeural",
-        "fa-IR-FaridNeural"
-    ]
-
+    voices = {"fa-IR-DilaraNeural", "fa-IR-FaridNeural"}
     if request.voice not in voices:
-        raise HTTPException(
-            status_code=400,
-            detail="Invalid voice"
-        )
+        raise HTTPException(status_code=400, detail="Invalid voice")
+    if request.speech_style not in TTS_SPEECH_STYLES:
+        raise HTTPException(status_code=400, detail="Invalid speech style")
+    if request.voice_tone not in TTS_VOICE_TONES:
+        raise HTTPException(status_code=400, detail="Invalid voice tone")
+    if request.accent not in {"standard", "tehrani"}:
+        raise HTTPException(status_code=400, detail="Invalid Persian accent option")
 
     if edge_tts is None:
         raise HTTPException(status_code=503, detail="Edge TTS dependency is not installed")
 
-    job_id = str(uuid.uuid4())
+    if request.accent == "tehrani":
+        text = to_tehrani_colloquial(text)
 
+    style = TTS_SPEECH_STYLES[request.speech_style]
+    tone = TTS_VOICE_TONES[request.voice_tone]
+    rate = max(-30, min(30, style["rate"] + tone["rate"] + request.rate_adjustment))
+    pitch = max(-30, min(30, style["pitch"] + tone["pitch"] + request.pitch_adjustment))
+    volume = style["volume"]
+
+    job_id = str(uuid.uuid4())
     audio_path = BASE / f"{job_id}.mp3"
 
     try:
-
         communicate = edge_tts.Communicate(
             text,
-            request.voice
+            request.voice,
+            rate=f"{rate:+d}%",
+            volume=f"{volume:+d}%",
+            pitch=f"{pitch:+d}Hz",
         )
-
         await communicate.save(str(audio_path))
-
         return FileResponse(
             audio_path,
             media_type="audio/mpeg",
             filename="avha_audio.mp3",
             background=BackgroundTask(audio_path.unlink, missing_ok=True),
         )
-
     except Exception as e:
         audio_path.unlink(missing_ok=True)
-        raise HTTPException(
-            status_code=500,
-            detail=f"TTS error: {str(e)}"
-        )
+        raise HTTPException(status_code=500, detail=f"TTS error: {str(e)}")
 
 
 # =====================================
@@ -813,6 +876,40 @@ def _ass_text(value: str) -> str:
     return value.replace("\r", " ").replace("\n", r"\N")
 
 
+def _subtitle_effect_tags(effect: str, x: int, y: int, width: int, height: int) -> str:
+    """Return safe ASS override tags for a supported subtitle entrance effect."""
+    if effect == "محو تدریجی":
+        return r"\fad(160,120)"
+    if effect == "ورود از پایین":
+        start_y = min(height - 35, y + max(45, int(height * 0.06)))
+        return rf"\move({x},{start_y},{x},{y},0,280)\fad(70,100)"
+    if effect == "ورود از بالا":
+        start_y = max(35, y - max(45, int(height * 0.06)))
+        return rf"\move({x},{start_y},{x},{y},0,280)\fad(70,100)"
+    if effect == "ورود از چپ":
+        start_x = max(35, x - max(70, int(width * 0.09)))
+        return rf"\move({start_x},{y},{x},{y},0,280)\fad(70,100)"
+    if effect == "ورود از راست":
+        start_x = min(width - 35, x + max(70, int(width * 0.09)))
+        return rf"\move({start_x},{y},{x},{y},0,280)\fad(70,100)"
+    if effect == "بزرگ‌نمایی نرم":
+        return r"\fscx78\fscy78\t(0,280,\fscx100\fscy100)\fad(70,100)"
+    if effect == "درخشش طلایی":
+        return r"\bord3\blur1\3c&H0055ADD6&\shad1"
+    if effect == "سایه برجسته":
+        return r"\bord2\3c&H80000000&\shad3"
+    if effect == "پرش نرم":
+        return r"\fscx72\fscy72\t(0,140,\fscx112\fscy112)\t(140,280,\fscx100\fscy100)\fad(60,80)"
+    return ""
+
+
+def _subtitle_position_tag(effect: str, x: int, y: int, width: int, height: int) -> str:
+    effect_tags = _subtitle_effect_tags(effect, x, y, width, height)
+    if effect in {"ورود از پایین", "ورود از بالا", "ورود از چپ", "ورود از راست"}:
+        return rf"{{\an5{effect_tags}}}"
+    return rf"{{\an5\pos({x},{y}){effect_tags}}}"
+
+
 def _build_ass_file(
     ass_path: Path,
     width: int,
@@ -828,6 +925,8 @@ def _build_ass_file(
     subtitle_font_family: str,
     subtitle_animation: str,
     overlay_text: str,
+    subtitle_effect: str = "بدون افکت",
+    text_overlays: list | None = None,
 ):
     font_size = max(12, min(72, int(subtitle_font_size)))
     primary = ASS_COLORS.get(subtitle_color, ASS_COLORS["سفید"])
@@ -914,8 +1013,9 @@ def _build_ass_file(
                 else:
                     phrase_parts.append(safe_word)
             phrase = " ".join(phrase_parts)
+            position_tag = _subtitle_position_tag(subtitle_effect, x, y, width, height)
             lines.append(
-                f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},AVHASub,,0,0,0,,{{\\an5\\pos({x},{y})\\c{primary}}}{phrase}"
+                f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},AVHASub,,0,0,0,,{position_tag}{{\\c{primary}}}{phrase}"
             )
     else:
         for start, end, text in valid_cues:
@@ -931,20 +1031,92 @@ def _build_ass_file(
                 for index, char in enumerate(chars):
                     char_start = start + step * index
                     char_end = end if index == len(chars) - 1 else start + step * (index + 1)
+                    position_tag = _subtitle_position_tag(subtitle_effect, x, y, width, height)
                     lines.append(
-                        f"Dialogue: 0,{_ass_time(char_start)},{_ass_time(char_end)},AVHASub,,0,0,0,,{{\\an5\\pos({x},{y})}}{_ass_text(char)}"
+                        f"Dialogue: 0,{_ass_time(char_start)},{_ass_time(char_end)},AVHASub,,0,0,0,,{position_tag}{_ass_text(char)}"
                     )
             else:
+                position_tag = _subtitle_position_tag(subtitle_effect, x, y, width, height)
                 lines.append(
-                    f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},AVHASub,,0,0,0,,{{\\an5\\pos({x},{y})\\c{primary}}}{text}"
+                    f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},AVHASub,,0,0,0,,{position_tag}{{\\c{primary}}}{text}"
                 )
 
-    if overlay_text.strip():
+    for overlay in text_overlays or []:
+        if not isinstance(overlay, dict):
+            continue
+        try:
+            start = max(0.0, float(overlay.get("start", 0.0)))
+            end = min(duration, float(overlay.get("end", duration)))
+            overlay_x = max(-1.0, min(1.0, float(overlay.get("x", 0.0))))
+            overlay_y = max(-1.0, min(1.0, float(overlay.get("y", -0.55))))
+            overlay_size = max(12, min(100, int(float(overlay.get("fontSize", 26)))))
+        except (TypeError, ValueError):
+            continue
+        text = _ass_text(str(overlay.get("text", "")).strip())
+        if not text or end <= start:
+            continue
+        px = max(30, min(width - 30, int(width * ((overlay_x + 1.0) / 2.0))))
+        py = max(35, min(height - 35, int(height * ((overlay_y + 1.0) / 2.0))))
+        color = ASS_COLORS.get(str(overlay.get("color", "سفید")), ASS_COLORS["سفید"])
+        font_name = {
+            "serif": "Noto Naskh Arabic",
+            "monospace": "DejaVu Sans",
+        }.get(str(overlay.get("fontFamily", "پیش‌فرض")), "Noto Sans Arabic")
+        effect = str(overlay.get("effect", "بدون افکت"))
+        if effect not in {
+            "بدون افکت", "محو تدریجی", "ورود از پایین", "ورود از بالا",
+            "ورود از چپ", "ورود از راست", "بزرگ‌نمایی نرم", "درخشش طلایی",
+            "سایه برجسته", "پرش نرم",
+        }:
+            effect = "بدون افکت"
+        background = str(overlay.get("background", "نیمه‌شفاف"))
+        if background == "پررنگ":
+            background_tags = r"\bord9\3c&H00000000&\shad1"
+        elif background == "نیمه‌شفاف":
+            background_tags = r"\bord6\3c&H80000000&\shad1"
+        else:
+            background_tags = r"\bord1\3c&H80000000&\shad2"
+        bold_tag = r"\b1" if overlay.get("bold", True) else r"\b0"
+        effect_tags = _subtitle_effect_tags(effect, px, py, width, height)
+        if effect in {"ورود از پایین", "ورود از بالا", "ورود از چپ", "ورود از راست"}:
+            position_tags = rf"\an5\fs{overlay_size}\fn{font_name}\c{color}{bold_tag}{background_tags}{effect_tags}"
+        else:
+            position_tags = rf"\an5\pos({px},{py})\fs{overlay_size}\fn{font_name}\c{color}{bold_tag}{background_tags}{effect_tags}"
+        lines.append(
+            f"Dialogue: 1,{_ass_time(start)},{_ass_time(end)},AVHAText,,0,0,0,,{{{position_tags}}}{text}"
+        )
+
+    if overlay_text.strip() and not text_overlays:
         lines.append(
             f"Dialogue: 1,0:00:00.00,{_ass_time(duration)},AVHAText,,0,0,0,,{{\\an8\\pos({x},{max(50, int(height * 0.12))})}}{_ass_text(overlay_text.strip())}"
         )
 
     ass_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _map_text_overlays_to_cuts(overlays: list, cuts: list[tuple[float, float]]) -> list[dict]:
+    """Clip text layers to retained source ranges and shift them to output time."""
+    mapped: list[dict] = []
+    output_offset = 0.0
+    for source_start, source_end in cuts:
+        for overlay in overlays:
+            if not isinstance(overlay, dict):
+                continue
+            try:
+                layer_start = float(overlay.get("start", 0.0))
+                layer_end = float(overlay.get("end", layer_start))
+            except (TypeError, ValueError):
+                continue
+            overlap_start = max(source_start, layer_start)
+            overlap_end = min(source_end, layer_end)
+            text = str(overlay.get("text", "")).strip()
+            if text and overlap_end > overlap_start:
+                item = dict(overlay)
+                item["start"] = output_offset + overlap_start - source_start
+                item["end"] = output_offset + overlap_end - source_start
+                mapped.append(item)
+        output_offset += source_end - source_start
+    return mapped
 
 
 def _map_subtitles_to_cuts(segments: list, cuts: list[tuple[float, float]]) -> list[dict]:
@@ -1048,14 +1220,63 @@ async def render_video(
     subtitle_horizontal_position: float = Form(0.0),
     subtitle_font_family: str = Form("پیش‌فرض"),
     subtitle_animation: str = Form("کلمه‌به‌کلمه"),
+    subtitle_effect: str = Form("بدون افکت"),
     text_overlay: str = Form(""),
+    text_overlays_json: str = Form("[]"),
+    canvas_mode: str = Form("fill"),
+    canvas_background: str = Form("مشکی"),
+    filter_preset: str = Form("بدون فیلتر"),
+    brightness: float = Form(0.0),
+    contrast: float = Form(1.0),
+    saturation: float = Form(1.0),
+    warmth: float = Form(0.0),
+    sharpness: float = Form(0.0),
+    vignette: bool = Form(False),
+    crop_x: float = Form(0.0),
+    crop_y: float = Form(0.0),
+    crop_width: float = Form(1.0),
+    crop_height: float = Form(1.0),
 ):
     if quality not in ASPECT_SIZES or aspect_ratio not in ASPECT_SIZES[quality]:
         raise HTTPException(status_code=400, detail="Unsupported quality or aspect ratio")
+    if canvas_mode not in ("fill", "fit"):
+        canvas_mode = "fill"
+    if canvas_background not in ("مشکی", "سفید", "خاکستری"):
+        canvas_background = "مشکی"
+    allowed_filter_presets = {
+        "بدون فیلتر", "زنده", "سینمایی", "گرم", "سرد", "سیاه‌وسفید",
+        "سپیا", "قدیمی", "روشن", "نوآر",
+    }
+    if filter_preset not in allowed_filter_presets:
+        filter_preset = "بدون فیلتر"
+    numeric_adjustments = (brightness, contrast, saturation, warmth, sharpness,
+                           crop_x, crop_y, crop_width, crop_height)
+    if not all(math.isfinite(value) for value in numeric_adjustments):
+        raise HTTPException(status_code=400, detail="Invalid image adjustment values")
+    if not (-1.0 <= brightness <= 1.0):
+        raise HTTPException(status_code=400, detail="Brightness must be between -1 and 1")
+    if not (0.5 <= contrast <= 2.0):
+        raise HTTPException(status_code=400, detail="Contrast must be between 0.5 and 2")
+    if not (0.0 <= saturation <= 2.0):
+        raise HTTPException(status_code=400, detail="Saturation must be between 0 and 2")
+    if not (-1.0 <= warmth <= 1.0):
+        raise HTTPException(status_code=400, detail="Warmth must be between -1 and 1")
+    if not (0.0 <= sharpness <= 1.0):
+        raise HTTPException(status_code=400, detail="Sharpness must be between 0 and 1")
+    if not (0 <= crop_x <= .9 and 0 <= crop_y <= .9 and
+            .1 <= crop_width <= 1 and .1 <= crop_height <= 1 and
+            crop_x + crop_width <= 1.0001 and crop_y + crop_height <= 1.0001):
+        raise HTTPException(status_code=400, detail="Invalid manual crop rectangle")
     if subtitle_background not in ["نیمه‌شفاف", "پررنگ", "بدون پس‌زمینه"]:
         subtitle_background = "نیمه‌شفاف"
     if subtitle_animation not in ["یک‌جا", "حرف‌به‌حرف", "کلمه‌به‌کلمه", "برجسته‌سازی کلمه فعال"]:
         subtitle_animation = "کلمه‌به‌کلمه"
+    allowed_subtitle_effects = [
+        "بدون افکت", "محو تدریجی", "ورود از پایین", "ورود از چپ", "ورود از راست",
+        "بزرگ‌نمایی نرم", "درخشش طلایی", "سایه برجسته", "پرش نرم",
+    ]
+    if subtitle_effect not in allowed_subtitle_effects:
+        subtitle_effect = "بدون افکت"
     if not (-0.9 <= subtitle_vertical_position <= 0.9 and -0.9 <= subtitle_horizontal_position <= 0.9):
         raise HTTPException(status_code=400, detail="Invalid subtitle position")
     if subtitle_font_family not in ["پیش‌فرض", "serif", "monospace"]:
@@ -1078,6 +1299,51 @@ async def render_video(
         raise HTTPException(status_code=400, detail="Subtitles must be a list")
     if len(segments) > 20000:
         raise HTTPException(status_code=413, detail="Too many subtitle segments")
+
+    try:
+        text_overlays = json.loads(text_overlays_json)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid text overlays JSON")
+    if not isinstance(text_overlays, list):
+        raise HTTPException(status_code=400, detail="Text overlays must be a list")
+    if len(text_overlays) > 50:
+        raise HTTPException(status_code=413, detail="Too many text overlay layers")
+    normalized_text_overlays = []
+    for layer in text_overlays:
+        if not isinstance(layer, dict):
+            continue
+        try:
+            layer_start = float(layer.get("start", 0.0))
+            layer_end = float(layer.get("end", end_seconds))
+            layer_x = float(layer.get("x", 0.0))
+            layer_y = float(layer.get("y", -0.55))
+            layer_size = int(float(layer.get("fontSize", 26)))
+        except (TypeError, ValueError):
+            continue
+        layer_text = str(layer.get("text", "")).strip()[:1000]
+        if not layer_text or layer_end <= layer_start:
+            continue
+        if not (-1.0 <= layer_x <= 1.0 and -1.0 <= layer_y <= 1.0):
+            raise HTTPException(status_code=400, detail="Invalid text overlay position")
+        normalized_text_overlays.append({
+            "text": layer_text,
+            "start": max(start_seconds, layer_start),
+            "end": min(end_seconds, layer_end),
+            "x": layer_x,
+            "y": layer_y,
+            "fontSize": max(12, min(100, layer_size)),
+            "color": layer.get("color") if layer.get("color") in ASS_COLORS else "سفید",
+            "background": layer.get("background") if layer.get("background") in ["بدون پس‌زمینه", "نیمه‌شفاف", "پررنگ"] else "نیمه‌شفاف",
+            "effect": str(layer.get("effect", "بدون افکت")),
+            "fontFamily": layer.get("fontFamily") if layer.get("fontFamily") in ["پیش‌فرض", "serif", "monospace"] else "پیش‌فرض",
+            "bold": bool(layer.get("bold", True)),
+        })
+    if not normalized_text_overlays and text_overlay.strip():
+        normalized_text_overlays.append({
+            "text": text_overlay.strip()[:1000], "start": start_seconds, "end": end_seconds,
+            "x": 0.0, "y": -0.75, "fontSize": 30, "color": "سفید",
+            "background": "نیمه‌شفاف", "effect": "بدون افکت", "fontFamily": "پیش‌فرض", "bold": True,
+        })
 
     job_id = str(uuid.uuid4())
     video_path = BASE / f"{job_id}_source"
@@ -1139,12 +1405,14 @@ async def render_video(
             raise HTTPException(status_code=413, detail="Export duration is too long")
 
         mapped_segments = _map_subtitles_to_cuts(segments, cuts)
-        if mapped_segments or text_overlay.strip():
+        mapped_text_overlays = _map_text_overlays_to_cuts(normalized_text_overlays, cuts)
+        if mapped_segments or mapped_text_overlays or text_overlay.strip():
             _build_ass_file(
                 ass_path, width, height, duration, 0.0, mapped_segments,
                 subtitle_font_size, subtitle_color, subtitle_background,
                 subtitle_vertical_position, subtitle_horizontal_position,
-                subtitle_font_family, subtitle_animation, text_overlay,
+                subtitle_font_family, subtitle_animation, text_overlay, subtitle_effect,
+                text_overlays=mapped_text_overlays,
             )
 
         video_parts = []
@@ -1158,12 +1426,57 @@ async def render_video(
             concat_inputs = "".join(f"[v{index}]" for index in range(len(cuts)))
             video_parts.append(f"{concat_inputs}concat=n={len(cuts)}:v=1:a=0[vcut]")
             video_base = "[vcut]"
+        # Apply the user's manual crop before canvas sizing. Coordinates are
+        # normalized to the source frame, then rounded to even pixels for H.264.
         video_filters = [
-            f"scale={width}:{height}:force_original_aspect_ratio=increase",
-            f"crop={width}:{height}",
-            "setsar=1",
+            "crop="
+            f"w=trunc(iw*{crop_width:.5f}/2)*2:"
+            f"h=trunc(ih*{crop_height:.5f}/2)*2:"
+            f"x=trunc(iw*{crop_x:.5f}/2)*2:"
+            f"y=trunc(ih*{crop_y:.5f}/2)*2",
         ]
-        if mapped_segments or text_overlay.strip():
+
+        # Preset filters are kept server-side as a strict allow-list; clients
+        # cannot inject arbitrary FFmpeg expressions.
+        preset_filters = {
+            "بدون فیلتر": [],
+            "زنده": ["eq=contrast=1.12:saturation=1.35"],
+            "سینمایی": ["eq=contrast=1.16:saturation=0.82", "colorbalance=rs=0.04:bs=-0.04"],
+            "گرم": ["colorbalance=rs=0.12:gs=0.03:bs=-0.12"],
+            "سرد": ["colorbalance=rs=-0.10:gs=0.01:bs=0.12"],
+            "سیاه‌وسفید": ["hue=s=0", "eq=contrast=1.08"],
+            "سپیا": ["colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131"],
+            "قدیمی": ["eq=brightness=0.035:contrast=0.92:saturation=0.72", "colorbalance=rs=0.06:bs=-0.04"],
+            "روشن": ["eq=brightness=0.10:contrast=1.02"],
+            "نوآر": ["hue=s=0", "eq=contrast=1.30:brightness=-0.025"],
+        }
+        video_filters.extend(preset_filters[filter_preset])
+        video_filters.append(
+            f"eq=brightness={brightness:.5f}:contrast={contrast:.5f}:saturation={saturation:.5f}"
+        )
+        if abs(warmth) > 0.001:
+            red_shift = warmth * 0.15
+            blue_shift = -warmth * 0.15
+            video_filters.append(f"colorbalance=rs={red_shift:.5f}:bs={blue_shift:.5f}")
+        if sharpness > 0.001:
+            amount = sharpness * 1.2
+            video_filters.append(f"unsharp=5:5:{amount:.4f}:5:5:0.0")
+        if vignette:
+            video_filters.append("vignette=PI/4")
+
+        if canvas_mode == "fit":
+            pad_color = {"مشکی": "black", "سفید": "white", "خاکستری": "gray"}[canvas_background]
+            video_filters.extend([
+                f"scale={width}:{height}:force_original_aspect_ratio=decrease",
+                f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:{pad_color}",
+            ])
+        else:
+            video_filters.extend([
+                f"scale={width}:{height}:force_original_aspect_ratio=increase",
+                f"crop={width}:{height}",
+            ])
+        video_filters.append("setsar=1")
+        if mapped_segments or mapped_text_overlays or text_overlay.strip():
             video_filters.append(f"subtitles=filename={ass_path.as_posix()}")
         video_parts.append(f"{video_base}{','.join(video_filters)}[vout]")
 
