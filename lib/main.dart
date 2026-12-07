@@ -34,6 +34,78 @@ class SubtitleCue {
       );
 }
 
+
+class TextOverlayLayer {
+  TextOverlayLayer({
+    required this.id,
+    required this.text,
+    required this.start,
+    required this.end,
+    this.x = 0.0,
+    this.y = -0.55,
+    this.fontSize = 26.0,
+    this.color = 'سفید',
+    this.background = 'نیمه‌شفاف',
+    this.effect = 'محو تدریجی',
+    this.fontFamily = 'پیش‌فرض',
+    this.bold = true,
+  });
+
+  final String id;
+  String text;
+  double start;
+  double end;
+  double x;
+  double y;
+  double fontSize;
+  String color;
+  String background;
+  String effect;
+  String fontFamily;
+  bool bold;
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'text': text,
+        'start': start,
+        'end': end,
+        'x': x,
+        'y': y,
+        'fontSize': fontSize,
+        'color': color,
+        'background': background,
+        'effect': effect,
+        'fontFamily': fontFamily,
+        'bold': bold,
+      };
+
+  factory TextOverlayLayer.fromJson(Map<String, dynamic> json) {
+    final start = ((json['start'] as num?)?.toDouble() ?? 0.0).clamp(0.0, 86399.9).toDouble();
+    final end = (json['end'] as num?)?.toDouble() ?? (start + 5.0);
+    final savedColor = (json['color'] ?? 'سفید').toString();
+    final savedBackground = (json['background'] ?? 'نیمه‌شفاف').toString();
+    final savedEffect = (json['effect'] ?? 'بدون افکت').toString();
+    final savedFont = (json['fontFamily'] ?? 'پیش‌فرض').toString();
+    return TextOverlayLayer(
+      id: (json['id'] ?? DateTime.now().microsecondsSinceEpoch).toString(),
+      text: (json['text'] ?? '').toString(),
+      start: start.clamp(0.0, 86400.0).toDouble(),
+      end: end.clamp(start + 0.05, 86400.0).toDouble(),
+      x: ((json['x'] as num?)?.toDouble() ?? 0.0).clamp(-1.0, 1.0).toDouble(),
+      y: ((json['y'] as num?)?.toDouble() ?? -0.55).clamp(-1.0, 1.0).toDouble(),
+      fontSize: ((json['fontSize'] as num?)?.toDouble() ?? 26.0).clamp(12.0, 80.0).toDouble(),
+      color: ['سفید', 'طلایی', 'زرد', 'آبی', 'مشکی'].contains(savedColor) ? savedColor : 'سفید',
+      background: ['بدون پس‌زمینه', 'نیمه‌شفاف', 'پررنگ'].contains(savedBackground) ? savedBackground : 'نیمه‌شفاف',
+      effect: [
+        'بدون افکت', 'محو تدریجی', 'ورود از پایین', 'ورود از بالا',
+        'ورود از چپ', 'ورود از راست', 'بزرگ‌نمایی نرم', 'درخشش طلایی', 'سایه برجسته', 'پرش نرم'
+      ].contains(savedEffect) ? savedEffect : 'بدون افکت',
+      fontFamily: ['پیش‌فرض', 'serif', 'monospace'].contains(savedFont) ? savedFont : 'پیش‌فرض',
+      bold: json['bold'] != false,
+    );
+  }
+}
+
 class EditRange {
   const EditRange({required this.start, required this.end});
   final double start;
@@ -123,7 +195,9 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
   String subtitleColorChoice = 'سفید';
   String subtitleBackgroundChoice = 'نیمه‌شفاف';
   String subtitleAnimation = 'کلمه‌به‌کلمه';
+  String subtitleEffect = 'بدون افکت';
   String subtitleFontFamily = 'پیش‌فرض';
+  final List<int> _tabHistory = <int>[];
 
   Color get subtitleColor {
     switch (subtitleColorChoice) {
@@ -134,6 +208,202 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
       default: return Colors.white;
     }
   }
+
+  static const List<String> subtitleEffectOptions = <String>[
+    'بدون افکت',
+    'محو تدریجی',
+    'ورود از پایین',
+    'ورود از چپ',
+    'ورود از راست',
+    'بزرگ‌نمایی نرم',
+    'درخشش طلایی',
+    'سایه برجسته',
+    'پرش نرم',
+  ];
+
+  void _nudgeSubtitlePosition(double dx, double dy) {
+    setState(() {
+      subtitleHorizontalPosition =
+          (subtitleHorizontalPosition + dx).clamp(-0.9, 0.9).toDouble();
+      subtitleVerticalPosition =
+          (subtitleVerticalPosition + dy).clamp(-0.9, 0.9).toDouble();
+      scheduleProjectAutosave();
+    });
+  }
+
+  void _navigateTo(int index) {
+    if (index == tab) return;
+    setState(() {
+      _tabHistory.add(tab);
+      if (_tabHistory.length > 24) _tabHistory.removeAt(0);
+      tab = index;
+    });
+  }
+
+  Future<void> _navigateBack() async {
+    if (busy) return;
+    if (_tabHistory.isNotEmpty) {
+      final previous = _tabHistory.removeLast();
+      if (mounted) setState(() => tab = previous);
+      return;
+    }
+    if (tab != 0) {
+      if (mounted) setState(() => tab = 0);
+      return;
+    }
+    await changeWorkspace();
+  }
+
+  BoxDecoration _subtitlePreviewDecoration() {
+    final isGlow = subtitleEffect == 'درخشش طلایی';
+    final isBorder = subtitleEffect == 'سایه برجسته';
+    return BoxDecoration(
+      color: subtitleBackgroundChoice == 'بدون پس‌زمینه'
+          ? Colors.transparent
+          : Colors.black.withOpacity(
+              subtitleBackgroundChoice == 'پررنگ' ? .85 : .55),
+      borderRadius: BorderRadius.circular(8),
+      border: isBorder ? Border.all(color: gold.withOpacity(.9), width: 1.4) : null,
+      boxShadow: isGlow
+          ? [BoxShadow(color: gold.withOpacity(.75), blurRadius: 16, spreadRadius: 2)]
+          : isBorder
+              ? [const BoxShadow(color: Colors.black87, blurRadius: 7, offset: Offset(0, 3))]
+              : const [],
+    );
+  }
+
+  List<Shadow> _subtitlePreviewShadows() {
+    if (subtitleEffect == 'درخشش طلایی') {
+      return [
+        Shadow(color: gold.withOpacity(.95), blurRadius: 12),
+        const Shadow(color: Colors.black, blurRadius: 3),
+      ];
+    }
+    if (subtitleEffect == 'سایه برجسته') {
+      return const [
+        Shadow(color: Colors.black, blurRadius: 2, offset: Offset(1, 2)),
+        Shadow(color: Colors.black87, blurRadius: 6, offset: Offset(2, 3)),
+      ];
+    }
+    return const [Shadow(color: Colors.black, blurRadius: 4)];
+  }
+
+  Widget _subtitleTransition(Widget child, Animation<double> animation) {
+    final curved = CurvedAnimation(parent: animation, curve: Curves.easeOutCubic);
+    switch (subtitleEffect) {
+      case 'ورود از پایین':
+        return SlideTransition(
+          position: Tween<Offset>(begin: const Offset(0, .35), end: Offset.zero).animate(curved),
+          child: FadeTransition(opacity: animation, child: child),
+        );
+      case 'ورود از چپ':
+        return SlideTransition(
+          position: Tween<Offset>(begin: const Offset(-.35, 0), end: Offset.zero).animate(curved),
+          child: FadeTransition(opacity: animation, child: child),
+        );
+      case 'ورود از راست':
+        return SlideTransition(
+          position: Tween<Offset>(begin: const Offset(.35, 0), end: Offset.zero).animate(curved),
+          child: FadeTransition(opacity: animation, child: child),
+        );
+      case 'بزرگ‌نمایی نرم':
+      case 'پرش نرم':
+        return ScaleTransition(
+          scale: Tween<double>(begin: subtitleEffect == 'پرش نرم' ? .55 : .78, end: 1.0)
+              .animate(CurvedAnimation(
+                parent: animation,
+                curve: subtitleEffect == 'پرش نرم' ? Curves.elasticOut : Curves.easeOutBack,
+              )),
+          child: FadeTransition(opacity: animation, child: child),
+        );
+      case 'محو تدریجی':
+      case 'درخشش طلایی':
+      case 'سایه برجسته':
+      default:
+        return FadeTransition(opacity: animation, child: child);
+    }
+  }
+
+  Widget _subtitlePositionControls() => card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('تنظیم دقیق جایگاه زیرنویس',
+                style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 8),
+            Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  IconButton.filledTonal(
+                    tooltip: 'انتقال به بالا',
+                    onPressed: () => _nudgeSubtitlePosition(0, -.06),
+                    icon: const Icon(Icons.keyboard_arrow_up),
+                  ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton.filledTonal(
+                        tooltip: 'انتقال به چپ',
+                        onPressed: () => _nudgeSubtitlePosition(-.06, 0),
+                        icon: const Icon(Icons.keyboard_arrow_left),
+                      ),
+                      IconButton.outlined(
+                        tooltip: 'قرارگیری در مرکز',
+                        onPressed: () => setState(() {
+                          subtitleHorizontalPosition = 0;
+                          subtitleVerticalPosition = 0;
+                          scheduleProjectAutosave();
+                        }),
+                        icon: const Icon(Icons.center_focus_strong),
+                      ),
+                      IconButton.filledTonal(
+                        tooltip: 'انتقال به راست',
+                        onPressed: () => _nudgeSubtitlePosition(.06, 0),
+                        icon: const Icon(Icons.keyboard_arrow_right),
+                      ),
+                    ],
+                  ),
+                  IconButton.filledTonal(
+                    tooltip: 'انتقال به پایین',
+                    onPressed: () => _nudgeSubtitlePosition(0, .06),
+                    icon: const Icon(Icons.keyboard_arrow_down),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text('موقعیت عمودی از بالا: ${(((subtitleVerticalPosition + .9) / 1.8) * 100).round()}٪',
+                style: const TextStyle(color: Colors.white70)),
+            Slider(
+              value: (subtitleVerticalPosition + .9) / 1.8,
+              min: 0,
+              max: 1,
+              divisions: 40,
+              activeColor: gold,
+              onChanged: (v) => setState(() {
+                subtitleVerticalPosition = (v * 1.8) - .9;
+                scheduleProjectAutosave();
+              }),
+            ),
+            Text('موقعیت افقی از چپ: ${(((subtitleHorizontalPosition + .9) / 1.8) * 100).round()}٪',
+                style: const TextStyle(color: Colors.white70)),
+            Slider(
+              value: (subtitleHorizontalPosition + .9) / 1.8,
+              min: 0,
+              max: 1,
+              divisions: 40,
+              activeColor: gold,
+              onChanged: (v) => setState(() {
+                subtitleHorizontalPosition = (v * 1.8) - .9;
+                scheduleProjectAutosave();
+              }),
+            ),
+            const Text('همچنین می‌توانی متن را روی پیش‌نمایش بگیری و جابه‌جا کنی.',
+                style: TextStyle(color: Colors.white54, fontSize: 11)),
+          ],
+        ),
+      );
 
   String get subtitleSample {
     final clean = transcript.trim();
@@ -235,6 +505,8 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
   double timelineZoom = 1.0;
   List<SubtitleCue> subtitleCues = [];
   final TextEditingController overlayTextController = TextEditingController();
+  final List<TextOverlayLayer> textOverlayLayers = <TextOverlayLayer>[];
+  int selectedTextOverlayIndex = -1;
   final AudioPlayer voiceAudioPlayer = AudioPlayer();
   StreamSubscription<void>? voiceCompleteSubscription;
   String currentlyPlayingVoice = '';
@@ -275,6 +547,11 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
     return legacy[kind]?[value] ?? value;
   }
   String selectedVoice = 'fa-IR-FaridNeural';
+  String selectedVoiceTone = 'warm';
+  String selectedSpeechStyle = 'friendly';
+  String selectedPersianAccent = 'standard';
+  double voiceRateAdjustment = 0;
+  double voicePitchAdjustment = 0;
 
   final voiceController = TextEditingController();
   final transcriptController = TextEditingController();
@@ -283,7 +560,59 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
   bool autoSave = true;
   String outputQuality = '1080p';
   String aspectRatio = '9:16';
+  String canvasMode = 'پر کردن';
+  String canvasBackground = 'مشکی';
+  String videoFilterPreset = 'بدون فیلتر';
+  double editBrightness = 0.0;
+  double editContrast = 1.0;
+  double editSaturation = 1.0;
+  double editWarmth = 0.0;
+  double editSharpness = 0.0;
+  bool editVignette = false;
+  double cropLeft = 0.0;
+  double cropTop = 0.0;
+  double cropWidth = 1.0;
+  double cropHeight = 1.0;
   String aiTone = 'دوستانه';
+
+  static const List<String> editorFilterOptions = <String>[
+    'بدون فیلتر', 'زنده', 'سینمایی', 'گرم', 'سرد', 'سیاه‌وسفید', 'سپیا', 'قدیمی', 'روشن', 'نوآر',
+  ];
+
+  ColorFilter get _editorPreviewColorFilter {
+    var presetBrightness = 0.0;
+    var presetContrast = 1.0;
+    var presetSaturation = 1.0;
+    var presetWarmth = 0.0;
+    switch (videoFilterPreset) {
+      case 'زنده': presetContrast = 1.12; presetSaturation = 1.35; break;
+      case 'سینمایی': presetContrast = 1.16; presetSaturation = .82; presetWarmth = .03; break;
+      case 'گرم': presetWarmth = .22; break;
+      case 'سرد': presetWarmth = -.22; break;
+      case 'سیاه‌وسفید': presetSaturation = 0; presetContrast = 1.08; break;
+      case 'سپیا': presetSaturation = .55; presetWarmth = .35; break;
+      case 'قدیمی': presetBrightness = .035; presetContrast = .92; presetSaturation = .72; presetWarmth = .12; break;
+      case 'روشن': presetBrightness = .10; presetContrast = 1.02; break;
+      case 'نوآر': presetSaturation = .08; presetContrast = 1.32; presetBrightness = -.025; break;
+    }
+    final saturation = (editSaturation * presetSaturation).clamp(0.0, 3.0).toDouble();
+    final contrast = (editContrast * presetContrast).clamp(.1, 3.0).toDouble();
+    final brightness = (editBrightness + presetBrightness).clamp(-1.0, 1.0) * 255;
+    final warmth = (editWarmth + presetWarmth).clamp(-1.0, 1.0) * 30;
+    final offset = 128 * (1 - contrast) + brightness;
+    return ColorFilter.matrix(<double>[
+      (.213 + .787 * saturation) * contrast,
+      (.715 - .715 * saturation) * contrast,
+      (.072 - .072 * saturation) * contrast, 0, offset + warmth,
+      (.213 - .213 * saturation) * contrast,
+      (.715 + .285 * saturation) * contrast,
+      (.072 - .072 * saturation) * contrast, 0, offset,
+      (.213 - .213 * saturation) * contrast,
+      (.715 - .715 * saturation) * contrast,
+      (.072 + .928 * saturation) * contrast, 0, offset - warmth,
+      0, 0, 0, 1, 0,
+    ]);
+  }
 
   @override
   void initState() {
@@ -352,6 +681,291 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
     controller.addListener(_onVideoValueChanged);
   }
 
+
+  TextOverlayLayer? get selectedTextOverlay =>
+      selectedTextOverlayIndex >= 0 && selectedTextOverlayIndex < textOverlayLayers.length
+          ? textOverlayLayers[selectedTextOverlayIndex]
+          : null;
+
+  static const List<String> _overlayEffects = <String>[
+    'بدون افکت', 'محو تدریجی', 'ورود از پایین', 'ورود از بالا',
+    'ورود از چپ', 'ورود از راست', 'بزرگ‌نمایی نرم', 'درخشش طلایی', 'سایه برجسته', 'پرش نرم',
+  ];
+  static const List<String> _overlayColors = <String>['سفید', 'طلایی', 'زرد', 'آبی', 'مشکی'];
+  static const List<String> _overlayBackgrounds = <String>['بدون پس‌زمینه', 'نیمه‌شفاف', 'پررنگ'];
+
+  Color _overlayColor(String value) {
+    switch (value) {
+      case 'طلایی': return gold;
+      case 'زرد': return Colors.yellow;
+      case 'آبی': return Colors.lightBlueAccent;
+      case 'مشکی': return Colors.black;
+      default: return Colors.white;
+    }
+  }
+
+  Color _overlayBackground(String value) {
+    switch (value) {
+      case 'پررنگ': return Colors.black.withOpacity(.88);
+      case 'نیمه‌شفاف': return Colors.black.withOpacity(.56);
+      default: return Colors.transparent;
+    }
+  }
+
+  void _selectTextOverlay(int index) {
+    if (index < 0 || index >= textOverlayLayers.length) return;
+    setState(() {
+      selectedTextOverlayIndex = index;
+      overlayTextController.text = textOverlayLayers[index].text;
+    });
+  }
+
+  void _addTextOverlay() {
+    if (textOverlayLayers.length >= 50) {
+      showInfo('محدودیت لایه‌ها', 'در هر پروژه حداکثر ۵۰ لایه متن می‌توانی بسازی.');
+      return;
+    }
+    final duration = videoController?.value.isInitialized == true
+        ? videoController!.value.duration.inMilliseconds / 1000.0
+        : 10.0;
+    final start = currentPositionSeconds.clamp(0.0, duration > 0.1 ? duration - 0.1 : duration).toDouble();
+    final end = duration > start + 0.1 ? duration : start + 5.0;
+    final layer = TextOverlayLayer(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      text: 'متن جدید',
+      start: start,
+      end: end,
+    );
+    setState(() {
+      textOverlayLayers.add(layer);
+      selectedTextOverlayIndex = textOverlayLayers.length - 1;
+      overlayTextController.text = layer.text;
+    });
+    scheduleProjectAutosave();
+  }
+
+  void _updateSelectedTextOverlay(void Function(TextOverlayLayer layer) update) {
+    final layer = selectedTextOverlay;
+    if (layer == null) return;
+    setState(() {
+      update(layer);
+      layer.x = layer.x.clamp(-1.0, 1.0).toDouble();
+      layer.y = layer.y.clamp(-1.0, 1.0).toDouble();
+      layer.fontSize = layer.fontSize.clamp(12.0, 80.0).toDouble();
+      if (layer.end <= layer.start) layer.end = layer.start + 0.1;
+    });
+    scheduleProjectAutosave();
+  }
+
+  void _deleteSelectedTextOverlay() {
+    if (selectedTextOverlay == null) return;
+    setState(() {
+      textOverlayLayers.removeAt(selectedTextOverlayIndex);
+      selectedTextOverlayIndex = textOverlayLayers.isEmpty
+          ? -1
+          : selectedTextOverlayIndex.clamp(0, textOverlayLayers.length - 1).toInt();
+      overlayTextController.text = selectedTextOverlay?.text ?? '';
+    });
+    scheduleProjectAutosave();
+  }
+
+  void _duplicateSelectedTextOverlay() {
+    final layer = selectedTextOverlay;
+    if (layer == null) return;
+    final copy = TextOverlayLayer(
+      id: DateTime.now().microsecondsSinceEpoch.toString(),
+      text: '${layer.text} (کپی)',
+      start: layer.start,
+      end: layer.end,
+      x: (layer.x + 0.08).clamp(-1.0, 1.0).toDouble(),
+      y: (layer.y + 0.08).clamp(-1.0, 1.0).toDouble(),
+      fontSize: layer.fontSize,
+      color: layer.color,
+      background: layer.background,
+      effect: layer.effect,
+      fontFamily: layer.fontFamily,
+      bold: layer.bold,
+    );
+    setState(() {
+      textOverlayLayers.add(copy);
+      selectedTextOverlayIndex = textOverlayLayers.length - 1;
+      overlayTextController.text = copy.text;
+    });
+    scheduleProjectAutosave();
+  }
+
+  Widget _textOverlayPreview(TextOverlayLayer layer, int index, Size previewSize) {
+    final isSelected = index == selectedTextOverlayIndex;
+    final textColor = _overlayColor(layer.color);
+    final effect = layer.effect;
+    final shadows = effect == 'درخشش طلایی'
+        ? [Shadow(color: gold.withOpacity(.95), blurRadius: 13), const Shadow(color: Colors.black, blurRadius: 3)]
+        : effect == 'سایه برجسته'
+            ? const [Shadow(color: Colors.black, blurRadius: 3, offset: Offset(2, 3))]
+            : const [Shadow(color: Colors.black87, blurRadius: 4, offset: Offset(1, 2))];
+    Widget child = Container(
+      key: ValueKey('${layer.id}:${layer.text}:${layer.effect}'),
+      constraints: BoxConstraints(maxWidth: previewSize.width * .86),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: _overlayBackground(layer.background),
+        borderRadius: BorderRadius.circular(8),
+        border: isSelected ? Border.all(color: gold, width: 1.2) : null,
+        boxShadow: effect == 'درخشش طلایی'
+            ? [BoxShadow(color: gold.withOpacity(.55), blurRadius: 15)]
+            : const [],
+      ),
+      child: Text(
+        layer.text,
+        textAlign: TextAlign.center,
+        style: TextStyle(
+          color: textColor,
+          fontSize: layer.fontSize,
+          fontWeight: layer.bold ? FontWeight.w900 : FontWeight.normal,
+          fontFamily: layer.fontFamily == 'پیش‌فرض' ? null : layer.fontFamily,
+          shadows: shadows,
+        ),
+      ),
+    );
+    child = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 350),
+      switchInCurve: effect == 'پرش نرم' ? Curves.elasticOut : Curves.easeOutCubic,
+      transitionBuilder: (widget, animation) {
+        final fade = FadeTransition(opacity: animation, child: widget);
+        switch (effect) {
+          case 'ورود از پایین':
+            return SlideTransition(position: Tween<Offset>(begin: const Offset(0, .35), end: Offset.zero).animate(animation), child: fade);
+          case 'ورود از بالا':
+            return SlideTransition(position: Tween<Offset>(begin: const Offset(0, -.35), end: Offset.zero).animate(animation), child: fade);
+          case 'ورود از چپ':
+            return SlideTransition(position: Tween<Offset>(begin: const Offset(-.35, 0), end: Offset.zero).animate(animation), child: fade);
+          case 'ورود از راست':
+            return SlideTransition(position: Tween<Offset>(begin: const Offset(.35, 0), end: Offset.zero).animate(animation), child: fade);
+          case 'بزرگ‌نمایی نرم':
+            return ScaleTransition(scale: Tween<double>(begin: .75, end: 1).animate(animation), child: fade);
+          case 'پرش نرم':
+            return ScaleTransition(scale: Tween<double>(begin: .55, end: 1).animate(animation), child: fade);
+          default:
+            return fade;
+        }
+      },
+      child: child,
+    );
+    return Align(
+      alignment: Alignment(layer.x, layer.y),
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onTap: () => _selectTextOverlay(index),
+        onPanUpdate: (details) {
+          _selectTextOverlay(index);
+          _updateSelectedTextOverlay((selected) {
+            selected.x += (details.delta.dx / (previewSize.width / 2));
+            selected.y += (details.delta.dy / (previewSize.height / 2));
+          });
+        },
+        child: child,
+      ),
+    );
+  }
+
+  Widget _textOverlayEditor(double duration) {
+    final selected = selectedTextOverlay;
+    return card(child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(children: [
+          const Expanded(child: Text('لایه‌های متن روی تصویر', style: TextStyle(color: Colors.tealAccent, fontWeight: FontWeight.bold, fontSize: 16))),
+          IconButton(onPressed: _addTextOverlay, tooltip: 'افزودن لایه', icon: const Icon(Icons.add_circle, color: gold)),
+        ]),
+        const Text('هر نوشته یک لایه مستقل است؛ می‌توانی چند نوشته با زمان و جایگاه جداگانه داشته باشی.', style: TextStyle(color: Colors.white60, fontSize: 11)),
+        const SizedBox(height: 8),
+        if (textOverlayLayers.isEmpty)
+          OutlinedButton.icon(onPressed: _addTextOverlay, icon: const Icon(Icons.add), label: const Text('افزودن اولین نوشته'))
+        else
+          ...textOverlayLayers.asMap().entries.map((entry) {
+            final index = entry.key;
+            final layer = entry.value;
+            final active = index == selectedTextOverlayIndex;
+            return Card(
+              color: active ? gold.withOpacity(.13) : bg,
+              child: ListTile(
+                dense: true,
+                selected: active,
+                selectedTileColor: gold.withOpacity(.08),
+                leading: CircleAvatar(radius: 13, backgroundColor: _overlayColor(layer.color), child: Text('${index + 1}', style: const TextStyle(color: Colors.black, fontSize: 11))),
+                title: Text(layer.text.isEmpty ? 'لایه بدون متن' : layer.text, maxLines: 1, overflow: TextOverflow.ellipsis),
+                subtitle: Text('${layer.start.toStringAsFixed(1)} تا ${layer.end.toStringAsFixed(1)} ثانیه • ${layer.effect}', style: const TextStyle(fontSize: 10, color: Colors.white54)),
+                trailing: Icon(active ? Icons.edit : Icons.chevron_left, color: gold),
+                onTap: () => _selectTextOverlay(index),
+              ),
+            );
+          }),
+        if (selected != null) ...[
+          const SizedBox(height: 8),
+          Row(children: [
+            Expanded(child: TextField(
+              controller: overlayTextController,
+              maxLines: 2,
+              maxLength: 1000,
+              decoration: const InputDecoration(labelText: 'متن این لایه', hintText: 'عنوان، نام پروژه یا پیام تبلیغاتی...'),
+              onChanged: (value) => _updateSelectedTextOverlay((layer) => layer.text = value),
+            )),
+            const SizedBox(width: 6),
+            IconButton(onPressed: _duplicateSelectedTextOverlay, tooltip: 'کپی لایه', icon: const Icon(Icons.copy, color: gold)),
+            IconButton(onPressed: _deleteSelectedTextOverlay, tooltip: 'حذف لایه', icon: const Icon(Icons.delete_outline, color: Colors.redAccent)),
+          ]),
+          Text('اندازه متن: ${selected.fontSize.round()}', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Slider(value: selected.fontSize.clamp(12.0, 80.0).toDouble(), min: 12, max: 80, activeColor: gold,
+              onChanged: (v) => _updateSelectedTextOverlay((layer) => layer.fontSize = v)),
+          dropdownSetting('رنگ نوشته', selected.color, _overlayColors,
+              (v) => _updateSelectedTextOverlay((layer) => layer.color = v)),
+          dropdownSetting('پس‌زمینه نوشته', selected.background, _overlayBackgrounds,
+              (v) => _updateSelectedTextOverlay((layer) => layer.background = v)),
+          dropdownSetting('افکت ورود و خروج', selected.effect, _overlayEffects,
+              (v) => _updateSelectedTextOverlay((layer) => layer.effect = v)),
+          dropdownSetting('فونت', selected.fontFamily, ['پیش‌فرض', 'serif', 'monospace'],
+              (v) => _updateSelectedTextOverlay((layer) => layer.fontFamily = v)),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('متن ضخیم'),
+            value: selected.bold,
+            activeColor: gold,
+            onChanged: (v) => _updateSelectedTextOverlay((layer) => layer.bold = v),
+          ),
+          Text('موقعیت افقی: ${(selected.x * 100).round()}٪', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Slider(value: selected.x.clamp(-1.0, 1.0).toDouble(), min: -1, max: 1, activeColor: gold,
+              onChanged: (v) => _updateSelectedTextOverlay((layer) => layer.x = v)),
+          Text('موقعیت عمودی: ${(selected.y * 100).round()}٪', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Slider(value: selected.y.clamp(-1.0, 1.0).toDouble(), min: -1, max: 1, activeColor: gold,
+              onChanged: (v) => _updateSelectedTextOverlay((layer) => layer.y = v)),
+          if (duration > 0.2) ...[
+            const SizedBox(height: 4),
+            Text('زمان نمایش: ${selected.start.toStringAsFixed(1)} تا ${selected.end.toStringAsFixed(1)} ثانیه', style: const TextStyle(color: Colors.white70, fontSize: 12)),
+            RangeSlider(
+              values: RangeValues(
+                selected.start.clamp(0.0, duration - 0.1).toDouble(),
+                selected.end.clamp(selected.start.clamp(0.0, duration - 0.1).toDouble() + 0.1, duration).toDouble(),
+              ),
+              min: 0,
+              max: duration,
+              divisions: (duration * 2).round().clamp(1, 1000).toInt(),
+              activeColor: gold,
+              inactiveColor: Colors.white24,
+              onChanged: (values) => _updateSelectedTextOverlay((layer) {
+                layer.start = values.start;
+                layer.end = values.end;
+              }),
+            ),
+          ],
+          Wrap(spacing: 8, children: [
+            OutlinedButton.icon(onPressed: () => _updateSelectedTextOverlay((layer) { layer.x = 0; layer.y = 0; }), icon: const Icon(Icons.center_focus_strong), label: const Text('وسط تصویر')),
+            OutlinedButton.icon(onPressed: () => _updateSelectedTextOverlay((layer) { layer.start = 0; layer.end = duration > 0 ? duration : 10; }), icon: const Icon(Icons.fit_screen), label: const Text('نمایش در کل ویدئو')),
+          ]),
+        ],
+      ],
+    ));
+  }
+
   Future<void> runTask(Future<void> Function() task, String label) async {
     if (busy) return;
     setState(() {
@@ -386,6 +1000,20 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         videoController = controller;
         musicFile = null;
         voiceTrackFile = null;
+        aspectRatio = '9:16';
+        canvasMode = 'پر کردن';
+        canvasBackground = 'مشکی';
+        videoFilterPreset = 'بدون فیلتر';
+        editBrightness = 0;
+        editContrast = 1;
+        editSaturation = 1;
+        editWarmth = 0;
+        editSharpness = 0;
+        editVignette = false;
+        cropLeft = 0;
+        cropTop = 0;
+        cropWidth = 1;
+        cropHeight = 1;
         subtitleCues = [];
         splitPoints = [];
         removedRanges = [];
@@ -393,6 +1021,8 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         trimEndSeconds = 0;
         currentPositionSeconds = 0;
         overlayTextController.clear();
+        textOverlayLayers.clear();
+        selectedTextOverlayIndex = -1;
         transcript = '';
         transcriptApproved = false;
         transcriptController.clear();
@@ -711,6 +1341,19 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
           'cut_ranges_json': jsonEncode(removedRanges.map((range) => [range.start, range.end]).toList()),
           'aspect_ratio': aspectRatio,
           'quality': outputQuality,
+          'canvas_mode': canvasMode == 'جای‌دادن' ? 'fit' : 'fill',
+          'canvas_background': canvasBackground,
+          'filter_preset': videoFilterPreset,
+          'brightness': editBrightness.toStringAsFixed(4),
+          'contrast': editContrast.toStringAsFixed(4),
+          'saturation': editSaturation.toStringAsFixed(4),
+          'warmth': editWarmth.toStringAsFixed(4),
+          'sharpness': editSharpness.toStringAsFixed(4),
+          'vignette': editVignette ? 'true' : 'false',
+          'crop_x': cropLeft.toStringAsFixed(4),
+          'crop_y': cropTop.toStringAsFixed(4),
+          'crop_width': cropWidth.toStringAsFixed(4),
+          'crop_height': cropHeight.toStringAsFixed(4),
           'music_volume': musicVolume.toStringAsFixed(3),
           'voice_volume': voiceTrackVolume.toStringAsFixed(3),
           'original_volume': originalVolume.toStringAsFixed(3),
@@ -722,7 +1365,9 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
           'subtitle_horizontal_position': subtitleHorizontalPosition.toStringAsFixed(3),
           'subtitle_font_family': subtitleFontFamily,
           'subtitle_animation': subtitleAnimation,
-          'text_overlay': overlayTextController.text.trim(),
+          'subtitle_effect': subtitleEffect,
+          'text_overlay': textOverlayLayers.isEmpty ? overlayTextController.text.trim() : '',
+          'text_overlays_json': jsonEncode(textOverlayLayers.where((layer) => layer.text.trim().isNotEmpty).map((layer) => layer.toJson()).toList()),
         });
         request.files.add(await http.MultipartFile.fromPath('video', source.path));
         if (musicFile != null && await musicFile!.exists()) {
@@ -770,6 +1415,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
             lastExportedPath = finalPath;
             lastExportedWorkspace = workspace;
             status = 'خروجی MP4 با موفقیت ساخته شد.';
+            if (tab != 5) _tabHistory.add(tab);
             tab = 5;
           });
           await loadExportsLibrary();
@@ -936,6 +1582,40 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         });
       }, 'در حال ساخت ایده و کپشن با هوش مصنوعی...');
 
+  Map<String, dynamic> _ttsPayload(String text) => {
+        'text': text,
+        'voice': selectedVoice,
+        'voice_tone': selectedVoiceTone,
+        'speech_style': selectedSpeechStyle,
+        'accent': selectedPersianAccent,
+        'rate_adjustment': voiceRateAdjustment.round(),
+        'pitch_adjustment': voicePitchAdjustment.round(),
+      };
+
+  Future<void> previewVoiceSettings() => runTask(() async {
+        const sampleText = 'سلام! به استودیوی هوشمند آوها خوش آمدید. این یک نمونه از صدای انتخاب‌شده شماست.';
+        final response = await http
+            .post(
+              Uri.parse('$apiBaseUrl/tts'),
+              headers: {
+                'Content-Type': 'application/json; charset=utf-8',
+                'Accept': 'audio/mpeg',
+              },
+              body: utf8.encode(jsonEncode(_ttsPayload(sampleText))),
+            )
+            .timeout(const Duration(minutes: 2));
+        if (response.statusCode != 200) {
+          throw Exception('ساخت نمونه صدا ناموفق بود: ${responseText(response)}');
+        }
+        if (response.bodyBytes.isEmpty) throw Exception('نمونه صوتی خالی است.');
+        final tempDir = await getTemporaryDirectory();
+        final sampleFile = File(
+          '${tempDir.path}${Platform.pathSeparator}avha_tts_preview_${DateTime.now().millisecondsSinceEpoch}.mp3',
+        );
+        await sampleFile.writeAsBytes(response.bodyBytes, flush: true);
+        await playVoiceFile(sampleFile);
+      }, 'در حال ساخت نمونه صدای انتخاب‌شده...');
+
   Future<void> createVoice() => runTask(() async {
         final text = voiceController.text.trim();
         if (text.isEmpty) throw Exception('متن موردنظر را وارد کنید.');
@@ -946,10 +1626,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
                 'Content-Type': 'application/json; charset=utf-8',
                 'Accept': 'audio/mpeg',
               },
-              body: utf8.encode(jsonEncode({
-                'text': text,
-                'voice': selectedVoice,
-              })),
+              body: utf8.encode(jsonEncode(_ttsPayload(text))),
             )
             .timeout(const Duration(minutes: 3));
         if (response.statusCode != 200) {
@@ -1109,13 +1786,32 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         'timelineZoom': timelineZoom,
         'outputQuality': outputQuality,
         'aspectRatio': aspectRatio,
+        'canvasMode': canvasMode,
+        'canvasBackground': canvasBackground,
+        'videoFilterPreset': videoFilterPreset,
+        'editBrightness': editBrightness,
+        'editContrast': editContrast,
+        'editSaturation': editSaturation,
+        'editWarmth': editWarmth,
+        'editSharpness': editSharpness,
+        'editVignette': editVignette,
+        'cropLeft': cropLeft,
+        'cropTop': cropTop,
+        'cropWidth': cropWidth,
+        'cropHeight': cropHeight,
         'aiTone': aiTone,
         'selectedVoice': selectedVoice,
+        'selectedVoiceTone': selectedVoiceTone,
+        'selectedSpeechStyle': selectedSpeechStyle,
+        'selectedPersianAccent': selectedPersianAccent,
+        'voiceRateAdjustment': voiceRateAdjustment,
+        'voicePitchAdjustment': voicePitchAdjustment,
         'splitPoints': splitPoints,
         'removedRanges': removedRanges.map((range) => range.toJson()).toList(),
         'trimStartSeconds': trimStartSeconds,
         'trimEndSeconds': trimEndSeconds,
         'overlayText': overlayTextController.text,
+        'textOverlays': textOverlayLayers.map((layer) => layer.toJson()).toList(),
 
         'transcriptApproved': transcriptApproved,
         'subtitleFontSize': subtitleFontSize,
@@ -1124,6 +1820,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         'subtitleColorChoice': subtitleColorChoice,
         'subtitleBackgroundChoice': subtitleBackgroundChoice,
         'subtitleAnimation': subtitleAnimation,
+        'subtitleEffect': subtitleEffect,
         'subtitleFontFamily': subtitleFontFamily,
         'ideas': ideas,
         'caption': caption,
@@ -1184,6 +1881,9 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         if (mounted) setState(() {
           transcript = '';
           transcriptApproved = false;
+          textOverlayLayers.clear();
+          selectedTextOverlayIndex = -1;
+          overlayTextController.clear();
           ideas = caption = topic = hashtags = '';
           subtitleFontSize = 22;
           subtitleVerticalPosition = 0.82;
@@ -1191,7 +1891,22 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
           subtitleColorChoice = 'سفید';
           subtitleBackgroundChoice = 'نیمه‌شفاف';
           subtitleAnimation = 'کلمه‌به‌کلمه';
+          subtitleEffect = 'بدون افکت';
           subtitleFontFamily = 'پیش‌فرض';
+          aspectRatio = '9:16';
+          canvasMode = 'پر کردن';
+          canvasBackground = 'مشکی';
+          videoFilterPreset = 'بدون فیلتر';
+          editBrightness = 0;
+          editContrast = 1;
+          editSaturation = 1;
+          editWarmth = 0;
+          editSharpness = 0;
+          editVignette = false;
+          cropLeft = 0;
+          cropTop = 0;
+          cropWidth = 1;
+          cropHeight = 1;
         });
         return;
       }
@@ -1225,10 +1940,38 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         if (['720p', '1080p', '2K', '4K'].contains(savedQuality)) outputQuality = savedQuality;
         final savedRatio = (data['aspectRatio'] ?? aspectRatio).toString();
         if (['9:16', '16:9', '1:1', '4:5'].contains(savedRatio)) aspectRatio = savedRatio;
+        final savedCanvasMode = (data['canvasMode'] ?? canvasMode).toString();
+        if (['پر کردن', 'جای‌دادن'].contains(savedCanvasMode)) canvasMode = savedCanvasMode;
+        final savedCanvasBackground = (data['canvasBackground'] ?? canvasBackground).toString();
+        if (['مشکی', 'سفید', 'خاکستری'].contains(savedCanvasBackground)) canvasBackground = savedCanvasBackground;
+        final savedFilter = (data['videoFilterPreset'] ?? videoFilterPreset).toString();
+        if (editorFilterOptions.contains(savedFilter)) videoFilterPreset = savedFilter;
+        editBrightness = ((data['editBrightness'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0).toDouble();
+        editContrast = ((data['editContrast'] as num?)?.toDouble() ?? 1).clamp(.5, 2.0).toDouble();
+        editSaturation = ((data['editSaturation'] as num?)?.toDouble() ?? 1).clamp(0.0, 2.0).toDouble();
+        editWarmth = ((data['editWarmth'] as num?)?.toDouble() ?? 0).clamp(-1.0, 1.0).toDouble();
+        editSharpness = ((data['editSharpness'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0).toDouble();
+        editVignette = data['editVignette'] == true;
+        cropLeft = ((data['cropLeft'] as num?)?.toDouble() ?? 0).clamp(0.0, .8).toDouble();
+        cropTop = ((data['cropTop'] as num?)?.toDouble() ?? 0).clamp(0.0, .8).toDouble();
+        cropWidth = ((data['cropWidth'] as num?)?.toDouble() ?? 1).clamp(.1, 1.0 - cropLeft).toDouble();
+        cropHeight = ((data['cropHeight'] as num?)?.toDouble() ?? 1).clamp(.1, 1.0 - cropTop).toDouble();
         final savedTone = (data['aiTone'] ?? aiTone).toString();
         if (['دوستانه', 'رسمی', 'تبلیغاتی', 'صمیمی'].contains(savedTone)) aiTone = savedTone;
         final savedVoice = (data['selectedVoice'] ?? selectedVoice).toString();
         if (['fa-IR-FaridNeural', 'fa-IR-DilaraNeural'].contains(savedVoice)) selectedVoice = savedVoice;
+        final savedVoiceTone = (data['selectedVoiceTone'] ?? selectedVoiceTone).toString();
+        if (['natural', 'warm', 'deep', 'bright', 'soft'].contains(savedVoiceTone)) {
+          selectedVoiceTone = savedVoiceTone;
+        }
+        final savedSpeechStyle = (data['selectedSpeechStyle'] ?? selectedSpeechStyle).toString();
+        if (['neutral', 'friendly', 'formal', 'advertising', 'storytelling', 'calm', 'energetic'].contains(savedSpeechStyle)) {
+          selectedSpeechStyle = savedSpeechStyle;
+        }
+        final savedAccent = (data['selectedPersianAccent'] ?? selectedPersianAccent).toString();
+        if (['standard', 'tehrani'].contains(savedAccent)) selectedPersianAccent = savedAccent;
+        voiceRateAdjustment = ((data['voiceRateAdjustment'] as num?)?.toDouble() ?? 0).clamp(-15, 15).toDouble();
+        voicePitchAdjustment = ((data['voicePitchAdjustment'] as num?)?.toDouble() ?? 0).clamp(-10, 10).toDouble();
         final rawSplitPoints = data['splitPoints'];
         splitPoints = rawSplitPoints is List
             ? (rawSplitPoints.whereType<num>().map((value) => value.toDouble()).toList()..sort())
@@ -1246,9 +1989,32 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         }
         currentPositionSeconds = ((data['videoPositionMs'] as num?)?.toDouble() ?? 0) / 1000.0;
         overlayTextController.text = (data['overlayText'] ?? '').toString();
+
+        final savedTextOverlays = data['textOverlays'];
+        textOverlayLayers
+          ..clear()
+          ..addAll(savedTextOverlays is List
+              ? savedTextOverlays.whereType<Map>().map((item) => TextOverlayLayer.fromJson(Map<String, dynamic>.from(item)))
+              : <TextOverlayLayer>[]);
+        if (textOverlayLayers.isEmpty && overlayTextController.text.trim().isNotEmpty) {
+          textOverlayLayers.add(TextOverlayLayer(
+            id: DateTime.now().microsecondsSinceEpoch.toString(),
+            text: overlayTextController.text,
+            start: 0,
+            end: durationSeconds > 0 ? durationSeconds : 10,
+          ));
+        }
+        if (durationSeconds > 0.2) {
+          for (final layer in textOverlayLayers) {
+            layer.start = layer.start.clamp(0.0, durationSeconds - 0.1).toDouble();
+            layer.end = layer.end.clamp(layer.start + 0.1, durationSeconds).toDouble();
+          }
+        }
+        selectedTextOverlayIndex = textOverlayLayers.isEmpty ? -1 : 0;
+        overlayTextController.text = selectedTextOverlay?.text ?? '';
         subtitleFontSize = (data['subtitleFontSize'] as num?)?.toDouble() ?? 22;
-        subtitleVerticalPosition = (data['subtitleVerticalPosition'] as num?)?.toDouble() ?? 0.82;
-        subtitleHorizontalPosition = (data['subtitleHorizontalPosition'] as num?)?.toDouble() ?? 0.0;
+        subtitleVerticalPosition = ((data['subtitleVerticalPosition'] as num?)?.toDouble() ?? 0.82).clamp(-0.9, 0.9).toDouble();
+        subtitleHorizontalPosition = ((data['subtitleHorizontalPosition'] as num?)?.toDouble() ?? 0.0).clamp(-0.9, 0.9).toDouble();
         subtitleColorChoice = _normalizeSavedSubtitleOption(
           (data['subtitleColorChoice'] ?? 'سفید').toString(), 'color');
         if (!['سفید', 'طلایی', 'زرد', 'آبی', 'مشکی'].contains(subtitleColorChoice)) {
@@ -1264,6 +2030,8 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         if (!['یک‌جا', 'حرف‌به‌حرف', 'کلمه‌به‌کلمه', 'برجسته‌سازی کلمه فعال'].contains(subtitleAnimation)) {
           subtitleAnimation = 'کلمه‌به‌کلمه';
         }
+        subtitleEffect = (data['subtitleEffect'] ?? 'بدون افکت').toString();
+        if (!subtitleEffectOptions.contains(subtitleEffect)) subtitleEffect = 'بدون افکت';
         subtitleFontFamily = _normalizeSavedSubtitleOption(
           (data['subtitleFontFamily'] ?? 'پیش‌فرض').toString(), 'font');
         if (!['پیش‌فرض', 'serif', 'monospace'].contains(subtitleFontFamily)) {
@@ -1289,7 +2057,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> saveCurrentClipToLibrary() async {
+  Future<void> saveCurrentClipToLibrary({bool showMessage = true}) async {
     if (videoFile == null) {
       showInfo('ذخیره پروژه', 'ابتدا یک ویدئو انتخاب کن.');
       return;
@@ -1330,7 +2098,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         });
       }
       activeProjectClip = projectClip;
-      await _writeProjectData(showMessage: true);
+      await _writeProjectData(showMessage: showMessage);
       await loadClipsLibrary();
     } catch (e) {
       if (mounted) setState(() => status = 'ذخیره پروژه ناموفق بود: $e');
@@ -1428,9 +2196,26 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
           trimEndSeconds = 0;
           currentPositionSeconds = 0;
           overlayTextController.clear();
+          textOverlayLayers.clear();
+          selectedTextOverlayIndex = -1;
           subtitleColorChoice = 'سفید';
           subtitleBackgroundChoice = 'نیمه‌شفاف';
           subtitleAnimation = 'کلمه‌به‌کلمه';
+          subtitleEffect = 'بدون افکت';
+          aspectRatio = '9:16';
+          canvasMode = 'پر کردن';
+          canvasBackground = 'مشکی';
+          videoFilterPreset = 'بدون فیلتر';
+          editBrightness = 0;
+          editContrast = 1;
+          editSaturation = 1;
+          editWarmth = 0;
+          editSharpness = 0;
+          editVignette = false;
+          cropLeft = 0;
+          cropTop = 0;
+          cropWidth = 1;
+          cropHeight = 1;
           subtitleFontFamily = 'پیش‌فرض';
           status = 'پروژه حذف شد.';
         });
@@ -1463,16 +2248,33 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         subtitleCues = [];
         musicFile = null;
         voiceTrackFile = null;
+        aspectRatio = '9:16';
+        canvasMode = 'پر کردن';
+        canvasBackground = 'مشکی';
+        videoFilterPreset = 'بدون فیلتر';
+        editBrightness = 0;
+        editContrast = 1;
+        editSaturation = 1;
+        editWarmth = 0;
+        editSharpness = 0;
+        editVignette = false;
+        cropLeft = 0;
+        cropTop = 0;
+        cropWidth = 1;
+        cropHeight = 1;
         splitPoints = [];
         removedRanges = [];
         trimStartSeconds = 0;
         trimEndSeconds = controller.value.duration.inMilliseconds / 1000.0;
         currentPositionSeconds = 0;
         overlayTextController.clear();
+        textOverlayLayers.clear();
+        selectedTextOverlayIndex = -1;
         ideas = caption = topic = hashtags = '';
         workspace = clipWorkspace(file);
         workspaceSelected = true;
         clipsFilter = workspace;
+        if (tab != 5) _tabHistory.add(tab);
         tab = 5;
       });
       await _restoreProjectData(file);
@@ -1484,7 +2286,253 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
     }
   }
 
-  void go(int index) => setState(() => tab = index);
+  void go(int index) => _navigateTo(index);
+
+  Future<void> _persistEditorToolChanges() async {
+    if (videoFile == null) return;
+    if (activeProjectClip?.path != videoFile!.path) {
+      await saveCurrentClipToLibrary(showMessage: false);
+    } else {
+      scheduleProjectAutosave();
+      await _flushProjectAutosave();
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('تغییرات تدوین ذخیره شد.')),
+      );
+    }
+  }
+
+  Widget _editorSheetActions(BuildContext sheetContext, VoidCallback onSave) => Padding(
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 12),
+        child: Row(children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: () => Navigator.of(sheetContext).pop(),
+              icon: const Icon(Icons.arrow_back),
+              label: const Text('بازگشت بدون ذخیره'),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: ElevatedButton.icon(
+              onPressed: onSave,
+              icon: const Icon(Icons.save_outlined),
+              label: const Text('ذخیره تغییرات'),
+            ),
+          ),
+        ]),
+      );
+
+  Widget _editorToolSlider({
+    required String label,
+    required double value,
+    required double min,
+    required double max,
+    required ValueChanged<double> onChanged,
+    int divisions = 40,
+    String suffix = '',
+  }) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('$label: ${value.toStringAsFixed(2)}$suffix',
+              style: const TextStyle(color: Colors.white70, fontSize: 12)),
+          Slider(
+            value: value.clamp(min, max).toDouble(),
+            min: min,
+            max: max,
+            divisions: divisions,
+            activeColor: gold,
+            onChanged: onChanged,
+          ),
+        ],
+      );
+
+  Future<void> _openCanvasTool() async {
+    var draftRatio = aspectRatio;
+    var draftMode = canvasMode;
+    var draftBackground = canvasBackground;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: panel,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, refresh) => SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * .78,
+            child: Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 18, 18, 10),
+                child: Row(children: const [Icon(Icons.aspect_ratio, color: gold), SizedBox(width: 10), Text('بوم و ابعاد تصویر', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))]),
+              ),
+              Expanded(child: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  const Text('نسبت تصویر خروجی', style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 10),
+                  Wrap(spacing: 8, runSpacing: 8, children: ['9:16', '16:9', '1:1', '4:5'].map((ratio) => ChoiceChip(
+                    label: Text(ratio), selected: draftRatio == ratio,
+                    selectedColor: gold.withOpacity(.25), onSelected: (_) => refresh(() => draftRatio = ratio),
+                  )).toList()),
+                  const SizedBox(height: 20),
+                  const Text('نحوه قرارگیری ویدئو روی بوم', style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
+                  RadioListTile<String>(value: 'پر کردن', groupValue: draftMode, activeColor: gold, title: const Text('پر کردن بوم (برش لبه‌ها)'), onChanged: (v) => refresh(() => draftMode = v ?? draftMode)),
+                  RadioListTile<String>(value: 'جای‌دادن', groupValue: draftMode, activeColor: gold, title: const Text('جای‌دادن کامل (بدون برش)'), onChanged: (v) => refresh(() => draftMode = v ?? draftMode)),
+                  if (draftMode == 'جای‌دادن') ...[
+                    const SizedBox(height: 8),
+                    const Text('رنگ فضای خالی اطراف تصویر', style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
+                    DropdownButtonFormField<String>(value: draftBackground, decoration: const InputDecoration(labelText: 'پس‌زمینه بوم'), items: ['مشکی', 'سفید', 'خاکستری'].map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(), onChanged: (v) => refresh(() => draftBackground = v ?? draftBackground)),
+                  ],
+                  const SizedBox(height: 12),
+                  const Text('ابعاد انتخاب‌شده روی پیش‌نمایش و فایل MP4 نهایی اعمال می‌شود.', style: TextStyle(color: Colors.white54, fontSize: 11)),
+                ]),
+              )),
+              _editorSheetActions(sheetContext, () async {
+                setState(() { aspectRatio = draftRatio; canvasMode = draftMode; canvasBackground = draftBackground; });
+                Navigator.of(sheetContext).pop();
+                await _persistEditorToolChanges();
+              }),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openFilterTool() async {
+    var draftFilter = videoFilterPreset;
+    await showModalBottomSheet<void>(
+      context: context, isScrollControlled: true, backgroundColor: panel,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, refresh) => SafeArea(child: SizedBox(
+          height: MediaQuery.of(context).size.height * .76,
+          child: Column(children: [
+            const Padding(padding: EdgeInsets.all(18), child: Row(children: [Icon(Icons.filter_vintage, color: gold), SizedBox(width: 10), Text('فیلترهای تصویر', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))])),
+            Expanded(child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Text('یک سبک رنگی انتخاب کن', style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
+              const SizedBox(height: 12),
+              GridView.count(shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), crossAxisCount: 2, childAspectRatio: 2.7, mainAxisSpacing: 9, crossAxisSpacing: 9, children: editorFilterOptions.map((filter) => InkWell(
+                borderRadius: BorderRadius.circular(12), onTap: () => refresh(() => draftFilter = filter),
+                child: AnimatedContainer(duration: const Duration(milliseconds: 150), decoration: BoxDecoration(color: draftFilter == filter ? gold.withOpacity(.18) : bg, borderRadius: BorderRadius.circular(12), border: Border.all(color: draftFilter == filter ? gold : Colors.white12)), child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [Icon(draftFilter == filter ? Icons.check_circle : Icons.circle_outlined, color: draftFilter == filter ? gold : Colors.white38, size: 17), const SizedBox(width: 7), Flexible(child: Text(filter, overflow: TextOverflow.ellipsis))])),
+              )).toList()),
+              const SizedBox(height: 14),
+              const Text('فیلتر انتخابی روی تمام مدت ویدئو اعمال می‌شود. برای تغییر نور و رنگ دقیق‌تر از بخش «تنظیم» استفاده کن.', style: TextStyle(color: Colors.white54, fontSize: 11)),
+            ]))),
+            _editorSheetActions(sheetContext, () async {
+              setState(() => videoFilterPreset = draftFilter);
+              Navigator.of(sheetContext).pop();
+              await _persistEditorToolChanges();
+            }),
+          ]),
+        )),
+      ),
+    );
+  }
+
+  Future<void> _openAdjustTool() async {
+    var brightness = editBrightness;
+    var contrast = editContrast;
+    var saturation = editSaturation;
+    var warmth = editWarmth;
+    var sharpness = editSharpness;
+    var vignette = editVignette;
+    await showModalBottomSheet<void>(
+      context: context, isScrollControlled: true, backgroundColor: panel,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, refresh) => SafeArea(child: SizedBox(
+          height: MediaQuery.of(context).size.height * .82,
+          child: Column(children: [
+            const Padding(padding: EdgeInsets.all(18), child: Row(children: [Icon(Icons.tune, color: gold), SizedBox(width: 10), Text('تنظیم تصویر', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))])),
+            Expanded(child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 16), child: Column(children: [
+              _editorToolSlider(label: 'روشنایی', value: brightness, min: -1, max: 1, suffix: '', onChanged: (v) => refresh(() => brightness = v)),
+              _editorToolSlider(label: 'کنتراست', value: contrast, min: .5, max: 2, onChanged: (v) => refresh(() => contrast = v)),
+              _editorToolSlider(label: 'اشباع رنگ', value: saturation, min: 0, max: 2, onChanged: (v) => refresh(() => saturation = v)),
+              _editorToolSlider(label: 'گرمی رنگ', value: warmth, min: -1, max: 1, onChanged: (v) => refresh(() => warmth = v)),
+              _editorToolSlider(label: 'وضوح / شارپنس', value: sharpness, min: 0, max: 1, onChanged: (v) => refresh(() => sharpness = v)),
+              SwitchListTile(value: vignette, activeColor: gold, title: const Text('افکت حاشیه تاریک (Vignette)'), onChanged: (v) => refresh(() => vignette = v)),
+              Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: () => refresh(() { brightness = 0; contrast = 1; saturation = 1; warmth = 0; sharpness = 0; vignette = false; }), icon: const Icon(Icons.restart_alt), label: const Text('بازنشانی تنظیمات'))),
+            ]))),
+            _editorSheetActions(sheetContext, () async {
+              setState(() { editBrightness = brightness; editContrast = contrast; editSaturation = saturation; editWarmth = warmth; editSharpness = sharpness; editVignette = vignette; });
+              Navigator.of(sheetContext).pop();
+              await _persistEditorToolChanges();
+            }),
+          ]),
+        )),
+      ),
+    );
+  }
+
+  Future<void> _openCropTool() async {
+    var left = cropLeft;
+    var top = cropTop;
+    var width = cropWidth;
+    var height = cropHeight;
+    await showModalBottomSheet<void>(
+      context: context, isScrollControlled: true, backgroundColor: panel,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, refresh) => SafeArea(child: SizedBox(
+          height: MediaQuery.of(context).size.height * .84,
+          child: Column(children: [
+            const Padding(padding: EdgeInsets.all(18), child: Row(children: [Icon(Icons.crop, color: gold), SizedBox(width: 10), Text('برش دستی تصویر', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold))])),
+            Expanded(child: SingleChildScrollView(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Container(width: double.infinity, padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(14), border: Border.all(color: gold.withOpacity(.4))), child: Column(children: [
+                const Icon(Icons.crop_free, color: gold, size: 34),
+                const SizedBox(height: 6),
+                const Text('کادر برش دستی', style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 5),
+                Text('عرض ${(width * 100).round()}٪ • ارتفاع ${(height * 100).round()}٪ • فاصله چپ ${(left * 100).round()}٪ • فاصله بالا ${(top * 100).round()}٪', textAlign: TextAlign.center, style: const TextStyle(color: Colors.white60, fontSize: 11)),
+              ])),
+              const SizedBox(height: 12),
+              _editorToolSlider(label: 'عرض ناحیه برش', value: width, min: .1, max: (1 - left).clamp(.2, 1.0).toDouble(), onChanged: (v) => refresh(() => width = v)),
+              _editorToolSlider(label: 'شروع برش از چپ', value: left, min: 0, max: .8, onChanged: (v) => refresh(() { left = v; if (left + width > 1) width = 1 - left; })),
+              _editorToolSlider(label: 'ارتفاع ناحیه برش', value: height, min: .1, max: (1 - top).clamp(.2, 1.0).toDouble(), onChanged: (v) => refresh(() => height = v)),
+              _editorToolSlider(label: 'شروع برش از بالا', value: top, min: 0, max: .8, onChanged: (v) => refresh(() { top = v; if (top + height > 1) height = 1 - top; })),
+              TextButton.icon(onPressed: () => refresh(() { left = 0; top = 0; width = 1; height = 1; }), icon: const Icon(Icons.crop_free), label: const Text('بازنشانی برش')),
+              const Text('برش انتخابی در خروجی MP4 نهایی اعمال می‌شود.', style: TextStyle(color: Colors.white54, fontSize: 11)),
+            ]))),
+            _editorSheetActions(sheetContext, () async {
+              setState(() { cropLeft = left; cropTop = top; cropWidth = width; cropHeight = height; });
+              Navigator.of(sheetContext).pop();
+              await _persistEditorToolChanges();
+            }),
+          ]),
+        )),
+      ),
+    );
+  }
+
+  Widget _editorToolbar() => card(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Padding(padding: EdgeInsets.symmetric(horizontal: 6), child: Text('ابزارهای تصویر', style: TextStyle(color: gold, fontWeight: FontWeight.bold))),
+          const SizedBox(height: 8),
+          SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+            _editorToolButton(Icons.aspect_ratio, 'بوم', aspectRatio, _openCanvasTool),
+            _editorToolButton(Icons.filter_vintage, 'فیلتر', videoFilterPreset, _openFilterTool),
+            _editorToolButton(Icons.tune, 'تنظیم', 'نور و رنگ', _openAdjustTool),
+            _editorToolButton(Icons.crop, 'برش تصویر', '${(cropWidth * cropHeight * 100).round()}٪', _openCropTool),
+          ])),
+        ]),
+      );
+
+  Widget _editorToolButton(IconData icon, String title, String detail, VoidCallback onTap) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(13),
+          onTap: onTap,
+          child: Container(
+            width: 82, padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 5),
+            decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(13), border: Border.all(color: gold.withOpacity(.22))),
+            child: Column(children: [Icon(icon, color: gold, size: 23), const SizedBox(height: 5), Text(title, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold)), const SizedBox(height: 3), Text(detail, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 8, color: Colors.white54))]),
+          ),
+        ),
+      );
 
   Widget sectionTitle(String title, {String? subtitle}) => Padding(
         padding: const EdgeInsets.only(bottom: 12),
@@ -1538,72 +2586,110 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         ),
       );
     }
+
+    final canvasRatio = switch (aspectRatio) {
+      '16:9' => 16 / 9,
+      '1:1' => 1.0,
+      '4:5' => 4 / 5,
+      _ => 9 / 16,
+    };
+    final canvasColor = switch (canvasBackground) {
+      'سفید' => Colors.white,
+      'خاکستری' => Colors.grey.shade700,
+      _ => Colors.black,
+    };
+
     return ClipRRect(
       borderRadius: BorderRadius.circular(18),
       child: AspectRatio(
-        aspectRatio: c.value.aspectRatio,
-        child: Stack(
-          alignment: Alignment.bottomCenter,
-          children: [
-            VideoPlayer(c),
-            if (overlayTextController.text.trim().isNotEmpty)
-              Align(
-                alignment: const Alignment(0, -0.75),
-                child: Container(
-                  margin: const EdgeInsets.symmetric(horizontal: 14),
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(color: Colors.black54, borderRadius: BorderRadius.circular(8)),
-                  child: Text(overlayTextController.text, textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+        aspectRatio: canvasRatio,
+        child: LayoutBuilder(builder: (previewContext, constraints) {
+          final previewSize = Size(constraints.maxWidth, constraints.maxHeight);
+          final sourceWidth = c.value.size.width;
+          final sourceHeight = c.value.size.height;
+          final croppedSource = ClipRect(
+            child: SizedBox(
+              width: sourceWidth * cropWidth,
+              height: sourceHeight * cropHeight,
+              child: Transform.translate(
+                offset: Offset(-sourceWidth * cropLeft, -sourceHeight * cropTop),
+                child: SizedBox(
+                  width: sourceWidth,
+                  height: sourceHeight,
+                  child: ColorFiltered(
+                    colorFilter: _editorPreviewColorFilter,
+                    child: VideoPlayer(c),
+                  ),
                 ),
               ),
-            if (transcript.trim().isNotEmpty && subtitleSample.isNotEmpty)
-              Align(
-                alignment: Alignment(subtitleHorizontalPosition, subtitleVerticalPosition),
-                child: GestureDetector(
-                  onPanUpdate: (details) {
-                    setState(() {
-                      subtitleVerticalPosition = (subtitleVerticalPosition + details.delta.dy / 180).clamp(-0.9, 0.9).toDouble();
-                      subtitleHorizontalPosition = (subtitleHorizontalPosition + details.delta.dx / 180).clamp(-0.9, 0.9).toDouble();
-                      scheduleProjectAutosave();
-                    });
-                  },
-                  child: Container(
-                    margin: const EdgeInsets.symmetric(horizontal: 14),
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: subtitleBackgroundChoice == 'بدون پس‌زمینه'
-                          ? Colors.transparent
-                          : Colors.black.withOpacity(
-                              subtitleBackgroundChoice == 'پررنگ' ? .85 : .55),
-                      borderRadius: BorderRadius.circular(8),
+            ),
+          );
+          final sourceVideo = FittedBox(
+            fit: canvasMode == 'جای‌دادن' ? BoxFit.contain : BoxFit.cover,
+            child: croppedSource,
+          );
+
+          return Stack(
+            alignment: Alignment.bottomCenter,
+            children: [
+              Positioned.fill(child: Container(color: canvasColor)),
+              Positioned.fill(child: sourceVideo),
+              ...textOverlayLayers.asMap().entries
+                  .where((entry) => entry.value.text.trim().isNotEmpty &&
+                      currentPositionSeconds >= entry.value.start &&
+                      currentPositionSeconds <= entry.value.end)
+                  .map((entry) => _textOverlayPreview(
+                        entry.value,
+                        entry.key,
+                        previewSize,
+                      )),
+              if (transcript.trim().isNotEmpty && subtitleSample.isNotEmpty)
+                Align(
+                  alignment: Alignment(subtitleHorizontalPosition, subtitleVerticalPosition),
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onPanUpdate: (details) => _nudgeSubtitlePosition(
+                      details.delta.dx / 180,
+                      details.delta.dy / 180,
                     ),
-                    child: Text.rich(
-                      subtitlePreviewSpan(),
-                      textAlign: TextAlign.center,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: subtitleFontSize,
-                        fontFamily: subtitleFontFamily == 'پیش‌فرض' ? null : subtitleFontFamily,
-                        shadows: const [Shadow(color: Colors.black, blurRadius: 4)],
+                    child: AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 320),
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      transitionBuilder: _subtitleTransition,
+                      child: Container(
+                        key: ValueKey<String>('$subtitleEffect|$subtitleSample'),
+                        margin: const EdgeInsets.symmetric(horizontal: 14),
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        decoration: _subtitlePreviewDecoration(),
+                        child: Text.rich(
+                          subtitlePreviewSpan(),
+                          textAlign: TextAlign.center,
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: subtitleFontSize,
+                            fontFamily: subtitleFontFamily == 'پیش‌فرض' ? null : subtitleFontFamily,
+                            shadows: _subtitlePreviewShadows(),
+                          ),
+                        ),
                       ),
                     ),
                   ),
                 ),
+              VideoProgressIndicator(c, allowScrubbing: true,
+                  colors: const VideoProgressColors(playedColor: gold)),
+              Center(
+                child: IconButton.filled(
+                  style: IconButton.styleFrom(backgroundColor: Colors.black54),
+                  iconSize: 38,
+                  onPressed: () => setState(() => c.value.isPlaying ? c.pause() : c.play()),
+                  icon: Icon(c.value.isPlaying ? Icons.pause : Icons.play_arrow),
+                ),
               ),
-            VideoProgressIndicator(c, allowScrubbing: true,
-                colors: const VideoProgressColors(playedColor: gold)),
-            Center(
-              child: IconButton.filled(
-                style: IconButton.styleFrom(backgroundColor: Colors.black54),
-                iconSize: 38,
-                onPressed: () => setState(() => c.value.isPlaying ? c.pause() : c.play()),
-                icon: Icon(c.value.isPlaying ? Icons.pause : Icons.play_arrow),
-              ),
-            ),
-          ],
-        ),
+            ],
+          );
+        }),
       ),
     );
   }
@@ -1616,6 +2702,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
             workspace = title == 'فضای کاری' ? 'کاری' : 'شخصی';
             workspaceSelected = true;
             tab = 0;
+            _tabHistory.clear();
             clipsFilter = workspace;
           });
           await loadVoiceLibrary();
@@ -1663,6 +2750,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
     setState(() {
       workspaceSelected = false;
       tab = 0;
+      _tabHistory.clear();
       videoController = null;
       videoFile = null;
       activeProjectClip = null;
@@ -1675,6 +2763,8 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
       trimEndSeconds = 0;
       currentPositionSeconds = 0;
       overlayTextController.clear();
+      textOverlayLayers.clear();
+      selectedTextOverlayIndex = -1;
       transcript = '';
       transcriptApproved = false;
       transcriptController.clear();
@@ -1828,7 +2918,22 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
   Widget captionsPage() => ListView(
         padding: const EdgeInsets.all(18),
         children: [
-          sectionTitle('استودیوی زیرنویس', subtitle: 'اول متن را اصلاح و تأیید کن؛ سپس ظاهر زیرنویس را تنظیم کن.'),
+          Row(children: [
+            IconButton(
+              tooltip: 'بازگشت به صفحه قبل',
+              onPressed: () => unawaited(_navigateBack()),
+              icon: const Icon(Icons.arrow_forward, color: gold),
+            ),
+            const Expanded(
+              child: Text('استودیوی زیرنویس',
+                  style: TextStyle(fontSize: 21, fontWeight: FontWeight.bold)),
+            ),
+          ]),
+          const Padding(
+            padding: EdgeInsets.only(bottom: 12),
+            child: Text('اول متن را اصلاح و تأیید کن؛ سپس ظاهر زیرنویس را تنظیم کن.',
+                style: TextStyle(color: Colors.white60)),
+          ),
           card(child: Column(children: [
             goldButton('استخراج متن از ویدئو', videoFile == null ? null : transcribe, icon: Icons.subtitles),
             const SizedBox(height: 12),
@@ -1883,6 +2988,8 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
           ] else
             card(child: const Text('برای دیدن پیش‌نمایش، ابتدا یک ویدئو انتخاب کن.')),
           const SizedBox(height: 12),
+          _subtitlePositionControls(),
+          const SizedBox(height: 12),
           card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text('اندازه فونت: ${subtitleFontSize.round()}',
                 style: const TextStyle(color: gold, fontWeight: FontWeight.bold)),
@@ -1923,30 +3030,23 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
             const SizedBox(height: 10),
             DropdownButtonFormField<String>(
               value: subtitleAnimation,
-              decoration: const InputDecoration(labelText: 'نحوه نمایش متن'),
+              decoration: const InputDecoration(labelText: 'روش نمایش کلمات'),
               items: ['یک‌جا', 'حرف‌به‌حرف', 'کلمه‌به‌کلمه', 'برجسته‌سازی کلمه فعال']
                   .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
               onChanged: (v) { if (v != null) setState(() { subtitleAnimation = v; scheduleProjectAutosave(); }); },
             ),
             const SizedBox(height: 10),
-            Text('موقعیت عمودی: ${(subtitleVerticalPosition * 100).round()}%',
-                style: const TextStyle(color: Colors.white70)),
-            Slider(
-              value: subtitleVerticalPosition,
-              min: -0.9,
-              max: 0.9,
-              activeColor: gold,
-              onChanged: (v) => setState(() { subtitleVerticalPosition = v; scheduleProjectAutosave(); }),
-            ),
-            const SizedBox(height: 8),
-            Text('موقعیت افقی: ${(subtitleHorizontalPosition * 100).round()}%',
-                style: const TextStyle(color: Colors.white70)),
-            Slider(
-              value: subtitleHorizontalPosition,
-              min: -0.9,
-              max: 0.9,
-              activeColor: gold,
-              onChanged: (v) => setState(() { subtitleHorizontalPosition = v; scheduleProjectAutosave(); }),
+            DropdownButtonFormField<String>(
+              value: subtitleEffect,
+              decoration: const InputDecoration(labelText: 'افکت ورود و نمایش زیرنویس'),
+              items: subtitleEffectOptions
+                  .map((v) => DropdownMenuItem(value: v, child: Text(v))).toList(),
+              onChanged: (v) {
+                if (v != null) setState(() {
+                  subtitleEffect = v;
+                  scheduleProjectAutosave();
+                });
+              },
             ),
           ])),
           const SizedBox(height: 12),
@@ -1971,14 +3071,106 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
           const SizedBox(height: 14),
           DropdownButtonFormField<String>(
             value: selectedVoice,
-            decoration: const InputDecoration(labelText: 'صدای گوینده'),
+            decoration: const InputDecoration(labelText: 'صدای پایه گوینده'),
             items: const [
-              DropdownMenuItem(value: 'fa-IR-FaridNeural', child: Text('صدای مرد')),
-              DropdownMenuItem(value: 'fa-IR-DilaraNeural', child: Text('صدای زن')),
+              DropdownMenuItem(value: 'fa-IR-FaridNeural', child: Text('فرید؛ صدای مرد فارسی ایران')),
+              DropdownMenuItem(value: 'fa-IR-DilaraNeural', child: Text('دیلارا؛ صدای زن فارسی ایران')),
             ],
-            onChanged: (v) { if (v != null) setState(() { selectedVoice = v; scheduleProjectAutosave(); }); },
+            onChanged: (v) {
+              if (v != null) setState(() {
+                selectedVoice = v;
+                scheduleProjectAutosave();
+              });
+            },
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: selectedVoiceTone,
+            decoration: const InputDecoration(labelText: 'رنگ و تن صدا'),
+            items: const [
+              DropdownMenuItem(value: 'natural', child: Text('طبیعی')),
+              DropdownMenuItem(value: 'warm', child: Text('گرم و دلنشین')),
+              DropdownMenuItem(value: 'deep', child: Text('بم و قدرتمند')),
+              DropdownMenuItem(value: 'bright', child: Text('شفاف و روشن')),
+              DropdownMenuItem(value: 'soft', child: Text('نرم و لطیف')),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() {
+                selectedVoiceTone = v;
+                scheduleProjectAutosave();
+              });
+            },
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: selectedSpeechStyle,
+            decoration: const InputDecoration(labelText: 'لحن گفتار'),
+            items: const [
+              DropdownMenuItem(value: 'neutral', child: Text('طبیعی و معمولی')),
+              DropdownMenuItem(value: 'friendly', child: Text('دوستانه و صمیمی')),
+              DropdownMenuItem(value: 'formal', child: Text('رسمی و خبری')),
+              DropdownMenuItem(value: 'advertising', child: Text('تبلیغاتی و پرانرژی')),
+              DropdownMenuItem(value: 'storytelling', child: Text('قصه‌گویی و روایت')),
+              DropdownMenuItem(value: 'calm', child: Text('آرام و احساسی')),
+              DropdownMenuItem(value: 'energetic', child: Text('هیجانی و پرتحرک')),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() {
+                selectedSpeechStyle = v;
+                scheduleProjectAutosave();
+              });
+            },
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            value: selectedPersianAccent,
+            decoration: const InputDecoration(labelText: 'شیوه بیان فارسی'),
+            items: const [
+              DropdownMenuItem(value: 'standard', child: Text('فارسی معیار ایران')),
+              DropdownMenuItem(value: 'tehrani', child: Text('تهرانی محاوره‌ای')),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() {
+                selectedPersianAccent = v;
+                scheduleProjectAutosave();
+              });
+            },
+          ),
+          const SizedBox(height: 6),
+          card(child: const Text(
+            'حالت تهرانی، عبارت‌های رایج را به شکل محاوره‌ای‌تر برای تلفظ تبدیل می‌کند. صدای پایه همچنان از صداهای فارسی ایران است و لهجه آکوستیکی مستقل تهرانی در سرویس فعلی تضمین نمی‌شود.',
+            style: TextStyle(color: Colors.white60, fontSize: 11, height: 1.5),
+          )),
+          const SizedBox(height: 12),
+          Text('سرعت گفتار: ${voiceRateAdjustment.round()}٪', style: const TextStyle(fontSize: 12)),
+          Slider(
+            value: voiceRateAdjustment,
+            min: -15,
+            max: 15,
+            divisions: 30,
+            activeColor: gold,
+            label: '${voiceRateAdjustment.round()}٪',
+            onChanged: (v) => setState(() => voiceRateAdjustment = v),
+            onChangeEnd: (_) => scheduleProjectAutosave(),
+          ),
+          Text('تنظیم ظریف زیر و بمی صدا: ${voicePitchAdjustment.round()} هرتز', style: const TextStyle(fontSize: 12)),
+          Slider(
+            value: voicePitchAdjustment,
+            min: -10,
+            max: 10,
+            divisions: 20,
+            activeColor: purple,
+            label: '${voicePitchAdjustment.round()} Hz',
+            onChanged: (v) => setState(() => voicePitchAdjustment = v),
+            onChangeEnd: (_) => scheduleProjectAutosave(),
+          ),
+          const SizedBox(height: 6),
+          OutlinedButton.icon(
+            onPressed: busy ? null : previewVoiceSettings,
+            icon: const Icon(Icons.headphones, color: gold),
+            label: const Text('پخش نمونه صدای انتخاب‌شده'),
+          ),
+          const SizedBox(height: 12),
           goldButton('تولید فایل صوتی', createVoice, icon: Icons.graphic_eq),
           if (voiceResult.isNotEmpty) ...[
             const SizedBox(height: 14),
@@ -2231,6 +3423,8 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
               },
             ),
           ])),
+          const SizedBox(height: 10),
+          _editorToolbar(),
           const SizedBox(height: 12),
           card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('تایم‌لاین چندلایه', style: TextStyle(color: gold, fontWeight: FontWeight.bold, fontSize: 16)),
@@ -2281,7 +3475,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
                         _timelineTrack('موسیقی', musicFile?.uri.pathSegments.last ?? 'برای افزودن موسیقی لمس کن', blue, Icons.music_note, duration),
                         _timelineTrack('نریشن', voiceTrackFile?.uri.pathSegments.last ?? 'از کتابخانه صدا انتخاب کن', purple, Icons.record_voice_over, duration),
                         _timelineTrack('زیرنویس', transcriptApproved ? '${subtitleCues.length} قطعه زمان‌بندی‌شده' : 'متن تأیید نشده', purple, Icons.subtitles, duration),
-                        _timelineTrack('متن', overlayTextController.text.isEmpty ? 'بدون نوشته اضافه' : overlayTextController.text, Colors.tealAccent, Icons.text_fields, duration),
+                        _timelineTrack('متن', textOverlayLayers.isEmpty ? 'بدون نوشته اضافه' : '${textOverlayLayers.length} لایه متن', Colors.tealAccent, Icons.text_fields, duration),
                       ]),
                       Positioned(
                         left: playheadX, top: 0, bottom: 0,
@@ -2387,16 +3581,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
             ],
           ])),
           const SizedBox(height: 12),
-          card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            const Text('لایه متن روی تصویر', style: TextStyle(color: Colors.tealAccent, fontWeight: FontWeight.bold)),
-            const SizedBox(height: 8),
-            TextField(
-              controller: overlayTextController,
-              maxLines: 2,
-              decoration: const InputDecoration(labelText: 'متن دلخواه', hintText: 'مثلاً عنوان یا نام پروژه...'),
-              onChanged: (_) { setState(() {}); scheduleProjectAutosave(); },
-            ),
-          ])),
+          _textOverlayEditor(duration),
           const SizedBox(height: 12),
           card(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('تنظیمات خروجی', style: TextStyle(color: gold, fontWeight: FontWeight.bold)),
@@ -2547,6 +3732,77 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         ),
       );
 
+  Widget _buildBottomToolbar(int selectedTab) {
+    const destinations = <({int index, IconData icon, String label, String tooltip})>[
+      (index: 0, icon: Icons.home_outlined, label: 'خانه', tooltip: 'رفتن به خانه'),
+      (index: 6, icon: Icons.folder_open, label: 'پروژه', tooltip: 'پروژه‌های من'),
+      (index: 5, icon: Icons.movie_edit, label: 'تدوین', tooltip: 'محیط تدوین ویدئو'),
+      (index: 1, icon: Icons.subtitles_outlined, label: 'زیرنویس', tooltip: 'زیرنویس هوشمند'),
+      (index: 2, icon: Icons.graphic_eq, label: 'صدا', tooltip: 'تبدیل متن به صدا'),
+      (index: 3, icon: Icons.auto_awesome_outlined, label: 'هوش', tooltip: 'استودیوی هوشمند'),
+      (index: 4, icon: Icons.settings_outlined, label: 'تنظیمات', tooltip: 'تنظیمات برنامه'),
+    ];
+
+    return Material(
+      color: panel,
+      elevation: 12,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 66,
+          child: Row(
+            children: destinations.map((destination) {
+              final isSelected = selectedTab == destination.index;
+              return Expanded(
+                child: Tooltip(
+                  message: destination.tooltip,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(13),
+                    onTap: () => go(destination.index),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 180),
+                      margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: isSelected ? gold.withOpacity(.16) : Colors.transparent,
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            destination.icon,
+                            size: 21,
+                            color: isSelected ? gold : Colors.white60,
+                          ),
+                          const SizedBox(height: 3),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 1),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Text(
+                                destination.label,
+                                maxLines: 1,
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                                  color: isSelected ? gold : Colors.white60,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            }).toList(),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!workspaceSelected) {
@@ -2567,10 +3823,15 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
       projectsPage(),
     ];
     final safeTab = tab.clamp(0, pages.length - 1) as int;
-    return Directionality(
-      textDirection: TextDirection.rtl,
-      child: Scaffold(
-        body: SafeArea(
+    return PopScope<Object?>(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop) unawaited(_navigateBack());
+      },
+      child: Directionality(
+        textDirection: TextDirection.rtl,
+        child: Scaffold(
+          body: SafeArea(
           child: Stack(children: [
             IndexedStack(index: safeTab, children: pages),
             if (busy)
@@ -2592,21 +3853,8 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
               ),
           ]),
         ),
-        bottomNavigationBar: tab <= 4
-            ? NavigationBar(
-                backgroundColor: panel,
-                indicatorColor: gold.withOpacity(.18),
-                selectedIndex: tab,
-                onDestinationSelected: (i) => go(i),
-                destinations: const [
-                  NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home, color: gold), label: 'خانه'),
-                  NavigationDestination(icon: Icon(Icons.subtitles_outlined), selectedIcon: Icon(Icons.subtitles, color: gold), label: 'زیرنویس'),
-                  NavigationDestination(icon: Icon(Icons.record_voice_over_outlined), selectedIcon: Icon(Icons.record_voice_over, color: gold), label: 'صدا'),
-                  NavigationDestination(icon: Icon(Icons.auto_awesome_outlined), selectedIcon: Icon(Icons.auto_awesome, color: gold), label: 'هوش مصنوعی'),
-                  NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings, color: gold), label: 'تنظیمات'),
-                ],
-              )
-            : null,
+        bottomNavigationBar: _buildBottomToolbar(safeTab),
+        ),
       ),
     );
   }
