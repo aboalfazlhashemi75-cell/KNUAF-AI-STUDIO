@@ -219,6 +219,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
   String voiceFilePath = '';
   List<File> voiceLibrary = [];
   List<File> clipsLibrary = [];
+  List<File> exportsLibrary = [];
   String clipsFilter = 'همه';
   bool showAllProjects = false;
   File? musicFile;
@@ -369,12 +370,13 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
   Future<void> pickVideo() async {
     try {
       await _flushProjectAutosave();
-      final result = await FilePicker.platform.pickFiles(
+      final result = await FilePicker.pickFiles(
         type: FileType.video,
+        allowMultiple: false,
         withData: false,
       );
-      if (result == null || result.files.single.path == null) return;
-      final file = File(result.files.single.path!);
+      if (result.isEmpty || result.single.path == null) return;
+      final file = File(result.single.path!);
       videoController?.removeListener(_onVideoValueChanged);
       await videoController?.dispose();
       final controller = VideoPlayerController.file(file);
@@ -426,7 +428,13 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
     request.headers['Accept'] = 'application/json';
     request.files.add(await http.MultipartFile.fromPath('video', videoFile!.path));
     final streamed = await request.send().timeout(const Duration(minutes: 10));
-    final body = utf8.decode(await streamed.stream.toBytes(), allowMalformed: true);
+    final responseBytes = await streamed.stream
+        .timeout(const Duration(minutes: 2))
+        .fold<List<int>>(<int>[], (bytes, chunk) {
+          bytes.addAll(chunk);
+          return bytes;
+        });
+    final body = utf8.decode(responseBytes, allowMalformed: true);
     if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
       throw Exception('خطای سرور (${streamed.statusCode}): $body');
     }
@@ -536,9 +544,13 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
 
   Future<void> addMusicTrack() async {
     try {
-      final result = await FilePicker.platform.pickFiles(type: FileType.audio, withData: false);
-      if (result == null || result.files.single.path == null) return;
-      final source = File(result.files.single.path!);
+      final result = await FilePicker.pickFiles(
+        type: FileType.audio,
+        allowMultiple: false,
+        withData: false,
+      );
+      if (result.isEmpty || result.single.path == null) return;
+      final source = File(result.single.path!);
       final appDir = await getApplicationDocumentsDirectory();
       final dir = Directory(
         '${appDir.path}${Platform.pathSeparator}AVHA'
@@ -721,10 +733,14 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         }
         final streamed = await request.send().timeout(const Duration(minutes: 35));
         if (streamed.statusCode != 200) {
-          final errorBytes = await streamed.stream
-              .timeout(const Duration(minutes: 2))
-              .toBytes();
-          final error = utf8.decode(errorBytes.take(64 * 1024).toList(), allowMalformed: true);
+          final errorBytes = <int>[];
+          await for (final chunk in streamed.stream.timeout(const Duration(minutes: 2))) {
+            final remaining = 64 * 1024 - errorBytes.length;
+            if (remaining <= 0) break;
+            errorBytes.addAll(chunk.take(remaining));
+            if (errorBytes.length >= 64 * 1024) break;
+          }
+          final error = utf8.decode(errorBytes, allowMalformed: true);
           throw Exception('خروجی‌گرفتن ناموفق بود (${streamed.statusCode}): $error');
         }
         final appDir = await getApplicationDocumentsDirectory();
@@ -779,9 +795,11 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         showInfo('اشتراک‌گذاری خروجی', 'فایل ویدئو پیدا نشد یا خالی است.');
         return;
       }
-      await Share.shareXFiles(
-        [XFile(file.path, mimeType: 'video/mp4')],
-        text: 'ویدئوی ساخته‌شده با AVHA',
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path, mimeType: 'video/mp4')],
+          text: 'ویدئوی ساخته‌شده با AVHA',
+        ),
       );
     } catch (e) {
       showInfo('اشتراک‌گذاری خروجی', 'ارسال فایل انجام نشد: $e');
@@ -993,7 +1011,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
   Future<void> saveVoiceFile(File file) async {
     try {
       final name = file.path.split(Platform.pathSeparator).last;
-      final destination = await FilePicker.platform.saveFile(
+      final destination = await FilePicker.saveFile(
         dialogTitle: 'ذخیره فایل صوتی',
         fileName: name,
         bytes: await file.readAsBytes(),
@@ -1213,7 +1231,7 @@ class _AvhaHomeState extends State<AvhaHome> with WidgetsBindingObserver {
         if (['fa-IR-FaridNeural', 'fa-IR-DilaraNeural'].contains(savedVoice)) selectedVoice = savedVoice;
         final rawSplitPoints = data['splitPoints'];
         splitPoints = rawSplitPoints is List
-            ? rawSplitPoints.whereType<num>().map((value) => value.toDouble()).toList()..sort()
+            ? (rawSplitPoints.whereType<num>().map((value) => value.toDouble()).toList()..sort())
             : <double>[];
         final rawRemoved = data['removedRanges'];
         removedRanges = rawRemoved is List
