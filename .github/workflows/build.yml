@@ -1,10 +1,11 @@
-name: Build KNUAF AI STUDIO APK
+name: Build AVHA APK
 
 on:
   workflow_dispatch:
   push:
     branches:
       - main
+      - avha-update
 
 permissions:
   contents: read
@@ -20,7 +21,7 @@ jobs:
       - name: Install Flutter
         uses: subosito/flutter-action@v2
         with:
-          channel: stable
+          flutter-version: '3.50.2'
           cache: true
 
       - name: Generate Android project files
@@ -29,6 +30,7 @@ jobs:
       - name: Add Android Internet Permission
         run: |
           python3 - <<'PY'
+          import re
           from pathlib import Path
 
           path = Path("android/app/src/main/AndroidManifest.xml")
@@ -37,25 +39,44 @@ jobs:
           permission = '<uses-permission android:name="android.permission.INTERNET"/>'
 
           if permission not in content:
-              position = content.find(">")
-              if position == -1:
-                  raise Exception("Invalid AndroidManifest.xml")
+              match = re.search(r"<manifest\b[^>]*>", content)
+
+              if match is None:
+                  raise RuntimeError("Android manifest root not found")
 
               content = (
-                  content[:position + 1]
+                  content[:match.end()]
                   + "\n    "
                   + permission
-                  + content[position + 1:]
+                  + content[match.end():]
               )
 
               path.write_text(content, encoding="utf-8")
 
-          print("Internet permission enabled successfully")
+          print("Internet permission configured")
           PY
 
-      - name: Verify Internet Permission
+      - name: Verify Android Manifest
         run: |
-          grep "android.permission.INTERNET" android/app/src/main/AndroidManifest.xml
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+
+          path = "android/app/src/main/AndroidManifest.xml"
+          root = ET.parse(path).getroot()
+
+          key = "{http://schemas.android.com/apk/res/android}name"
+
+          found = any(
+              item.tag == "uses-permission"
+              and item.get(key) == "android.permission.INTERNET"
+              for item in root
+          )
+
+          if not found:
+              raise RuntimeError("Internet permission is missing")
+
+          print("Android Manifest is valid")
+          PY
 
       - name: Get dependencies
         run: flutter pub get
@@ -68,6 +89,6 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: KNUAF-AI-STUDIO-APK
+          name: AVHA-APK
           path: build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
