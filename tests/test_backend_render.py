@@ -43,6 +43,33 @@ class BackendRenderTests(unittest.TestCase):
             self.assertIn(r"{\c&H0055ADD6&}دوستان{\c}", content)
             self.assertIn("عزیز", content)
 
+    def test_subtitle_visual_effect_tags(self):
+        bottom = main._subtitle_effect_tags("ورود از پایین", 360, 900, 720, 1280)
+        left = main._subtitle_effect_tags("ورود از چپ", 360, 900, 720, 1280)
+        right = main._subtitle_effect_tags("ورود از راست", 360, 900, 720, 1280)
+        fade = main._subtitle_effect_tags("محو تدریجی", 360, 900, 720, 1280)
+        glow = main._subtitle_effect_tags("درخشش طلایی", 360, 900, 720, 1280)
+        pop = main._subtitle_effect_tags("پرش نرم", 360, 900, 720, 1280)
+        self.assertIn(r"\move(", bottom)
+        self.assertIn(r"\move(", left)
+        self.assertIn(r"\move(", right)
+        self.assertIn(r"\fad(", fade)
+        self.assertIn(r"\blur", glow)
+        self.assertIn(r"\t(", pop)
+
+    def test_ass_file_applies_selected_visual_effect(self):
+        with tempfile.TemporaryDirectory(prefix="avha-ass-effect-test-") as temp_dir:
+            ass_path = Path(temp_dir) / "effect.ass"
+            main._build_ass_file(
+                ass_path, 720, 1280, 2.0, 0.0,
+                [{"text": "سلام", "start": 0.0, "end": 1.0}],
+                24, "سفید", "نیمه‌شفاف", 0.8, 0.0, "پیش‌فرض",
+                "کلمه‌به‌کلمه", "", subtitle_effect="ورود از پایین",
+            )
+            content = ass_path.read_text(encoding="utf-8")
+            self.assertIn(r"\move(", content)
+            self.assertIn("سلام", content)
+
     def test_upload_helper_enforces_size_limit_and_removes_partial_file(self):
         async def run_case():
             with tempfile.TemporaryDirectory(prefix="avha-upload-test-") as temp_dir:
@@ -74,6 +101,58 @@ class BackendRenderTests(unittest.TestCase):
         self.assertEqual(client.post("/tts", json={"text": "   "}).status_code, 400)
         self.assertEqual(client.post("/tts", json={"text": "سلام" * 10001}).status_code, 413)
         self.assertEqual(client.post("/tts", json={"text": "سلام", "voice": "unknown"}).status_code, 400)
+
+    def test_tehrani_colloquial_normalization_is_conservative(self):
+        source = "سلام، می‌خواهم برای شما متن را بخوانم. می‌توانید کمک کنید؟"
+        result = main.to_tehrani_colloquial(source)
+        self.assertIn("می‌خوام", result)
+        self.assertIn("واسه شما", result)
+        self.assertIn("متن رو", result)
+        self.assertIn("می‌تونید", result)
+
+    def test_tts_applies_voice_profile_style_and_tehrani_text_mode(self):
+        client = TestClient(main.app)
+        with tempfile.TemporaryDirectory(prefix="avha-tts-profile-test-") as temp_dir:
+            previous_base = main.BASE
+            main.BASE = Path(temp_dir)
+            captured = {}
+
+            class FakeCommunicate:
+                def __init__(self, text, voice, **kwargs):
+                    captured.update({"text": text, "voice": voice, **kwargs})
+
+                async def save(self, destination):
+                    Path(destination).write_bytes(b"mock-mp3-data")
+
+            fake_edge_tts = type("FakeEdgeTTS", (), {"Communicate": FakeCommunicate})
+            try:
+                with patch.object(main, "edge_tts", fake_edge_tts):
+                    response = client.post("/tts", json={
+                        "text": "سلام، می‌خواهم برای شما متن را بخوانم.",
+                        "voice": "fa-IR-FaridNeural",
+                        "voice_tone": "deep",
+                        "speech_style": "advertising",
+                        "accent": "tehrani",
+                        "rate_adjustment": 3,
+                        "pitch_adjustment": 2,
+                    })
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.content, b"mock-mp3-data")
+                self.assertIn("می‌خوام", captured["text"])
+                self.assertIn("واسه شما", captured["text"])
+                self.assertEqual(captured["voice"], "fa-IR-FaridNeural")
+                self.assertEqual(captured["rate"], "+11%")
+                self.assertEqual(captured["pitch"], "-5Hz")
+                self.assertEqual(captured["volume"], "+4%")
+            finally:
+                main.BASE = previous_base
+
+    def test_tts_rejects_unknown_style_tone_and_accent(self):
+        client = TestClient(main.app)
+        base = {"text": "سلام"}
+        self.assertEqual(client.post("/tts", json={**base, "speech_style": "dramatic_unknown"}).status_code, 400)
+        self.assertEqual(client.post("/tts", json={**base, "voice_tone": "robotic_unknown"}).status_code, 400)
+        self.assertEqual(client.post("/tts", json={**base, "accent": "unknown"}).status_code, 400)
 
     def test_correct_api_preserves_protected_brand_terms(self):
         client = TestClient(main.app)
@@ -138,6 +217,45 @@ class BackendRenderTests(unittest.TestCase):
             finally:
                 main.BASE = previous_base
 
+    def test_text_overlay_layers_map_to_output_timeline_after_cuts(self):
+        mapped = main._map_text_overlays_to_cuts(
+            [
+                {"text": "عنوان", "start": 1.0, "end": 8.0, "x": 0.1, "y": -0.5},
+                {"text": "نام پروژه", "start": 9.0, "end": 12.0, "x": 0.0, "y": 0.3},
+            ],
+            [(0.0, 5.0), (7.0, 12.0)],
+        )
+        self.assertEqual(len(mapped), 3)
+        self.assertEqual((mapped[0]["start"], mapped[0]["end"]), (1.0, 5.0))
+        self.assertEqual((mapped[1]["start"], mapped[1]["end"]), (5.0, 6.0))
+        self.assertEqual((mapped[2]["start"], mapped[2]["end"]), (7.0, 10.0))
+
+    def test_ass_file_renders_multiple_independent_text_overlay_layers(self):
+        with tempfile.TemporaryDirectory(prefix="avha-text-layer-test-") as temp_dir:
+            ass_path = Path(temp_dir) / "layers.ass"
+            main._build_ass_file(
+                ass_path, 720, 1280, 5.0, 0.0, [],
+                24, "سفید", "نیمه‌شفاف", 0.8, 0.0, "پیش‌فرض",
+                "کلمه‌به‌کلمه", "", "بدون افکت",
+                text_overlays=[
+                    {"text": "عنوان اول", "start": 0.5, "end": 2.0, "x": -0.4, "y": -0.6,
+                     "fontSize": 34, "color": "طلایی", "background": "پررنگ",
+                     "effect": "ورود از بالا", "fontFamily": "پیش‌فرض", "bold": True},
+                    {"text": "عنوان دوم", "start": 2.5, "end": 4.5, "x": 0.4, "y": 0.5,
+                     "fontSize": 20, "color": "آبی", "background": "بدون پس‌زمینه",
+                     "effect": "محو تدریجی", "fontFamily": "serif", "bold": False},
+                ],
+            )
+            content = ass_path.read_text(encoding="utf-8")
+            self.assertIn("عنوان اول", content)
+            self.assertIn("عنوان دوم", content)
+            self.assertIn(r"\fs34", content)
+            self.assertIn(r"\fs20", content)
+            self.assertIn(r"\move(", content)
+            self.assertIn(r"\fad(", content)
+            self.assertIn("0:00:00.50", content)
+            self.assertIn("0:00:02.50", content)
+
     def test_subtitle_mapping_after_cut(self):
         mapped = main._map_subtitles_to_cuts(
             [
@@ -172,6 +290,23 @@ class BackendRenderTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json()["content"]["topic"], "آموزش کناف")
         self.assertIn("لحن موردنظر: رسمی", mocked.await_args.args[0])
+
+    def test_render_rejects_manual_crop_outside_source_frame(self):
+        client = TestClient(main.app)
+        response = client.post(
+            "/render",
+            files={"video": ("source.mp4", b"not-a-video", "video/mp4")},
+            data={
+                "start_seconds": "0",
+                "end_seconds": "1",
+                "crop_x": "0.8",
+                "crop_y": "0.0",
+                "crop_width": "0.5",
+                "crop_height": "1.0",
+            },
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("crop", response.text.lower())
 
     def test_render_endpoint_with_music_and_persian_subtitles(self):
         ffmpeg = main.imageio_ffmpeg.get_ffmpeg_exe()
@@ -217,6 +352,19 @@ class BackendRenderTests(unittest.TestCase):
                             "cut_ranges_json": "[[1.0,1.3]]",
                             "aspect_ratio": "9:16",
                             "quality": "720p",
+                            "canvas_mode": "fit",
+                            "canvas_background": "خاکستری",
+                            "filter_preset": "سپیا",
+                            "brightness": "0.08",
+                            "contrast": "1.1",
+                            "saturation": "0.9",
+                            "warmth": "0.15",
+                            "sharpness": "0.25",
+                            "vignette": "true",
+                            "crop_x": "0.05",
+                            "crop_y": "0.05",
+                            "crop_width": "0.9",
+                            "crop_height": "0.9",
                             "music_volume": "0.3",
                             "voice_volume": "0.7",
                             "original_volume": "0.8",
@@ -229,7 +377,18 @@ class BackendRenderTests(unittest.TestCase):
                             "subtitle_background": "نیمه‌شفاف",
                             "subtitle_vertical_position": "0.75",
                             "subtitle_animation": "برجسته‌سازی کلمه فعال",
-                            "text_overlay": "خروجی آزمایشی",
+                            "subtitle_effect": "ورود از پایین",
+                            "text_overlay": "",
+                            "text_overlays_json": json.dumps([
+                                {"text": "عنوان آزمایشی", "start": 0.3, "end": 1.1,
+                                 "x": -0.25, "y": -0.55, "fontSize": 30,
+                                 "color": "طلایی", "background": "پررنگ",
+                                 "effect": "ورود از پایین", "fontFamily": "پیش‌فرض", "bold": True},
+                                {"text": "نام پروژه", "start": 1.2, "end": 2.0,
+                                 "x": 0.2, "y": 0.35, "fontSize": 21,
+                                 "color": "آبی", "background": "بدون پس‌زمینه",
+                                 "effect": "محو تدریجی", "fontFamily": "serif", "bold": False},
+                            ], ensure_ascii=False),
                         },
                     )
                 self.assertEqual(response.status_code, 200, response.text[:1000])
