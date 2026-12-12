@@ -14,9 +14,12 @@ import main
 
 class BackendRenderTests(unittest.TestCase):
     def test_quality_aspect_presets(self):
+        self.assertEqual(main.VERSION, "0.9.0")
         self.assertEqual(main.ASPECT_SIZES["1080p"]["9:16"], (1080, 1920))
         self.assertEqual(main.ASPECT_SIZES["1080p"]["16:9"], (1920, 1080))
         self.assertEqual(main.ASPECT_SIZES["1080p"]["4:5"], (1080, 1350))
+        self.assertEqual(main.ASPECT_SIZES["1080p"]["3:4"], (810, 1080))
+        self.assertEqual(main.ASPECT_SIZES["1080p"]["21:9"], (1920, 824))
 
     def test_ass_timestamp_and_text_sanitizing(self):
         self.assertEqual(main._ass_time(61.239), "0:01:01.24")
@@ -308,6 +311,24 @@ class BackendRenderTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
         self.assertIn("crop", response.text.lower())
 
+    def test_render_rejects_invalid_selective_hsl_values(self):
+        client = TestClient(main.app)
+        invalid_channel = client.post(
+            "/render",
+            files={"video": ("source.mp4", b"not-a-video", "video/mp4")},
+            data={"hsl_adjustments_json": json.dumps({"قرمز": {"hue": 181, "saturation": 0, "lightness": 0}}, ensure_ascii=False)},
+        )
+        self.assertEqual(invalid_channel.status_code, 400)
+        self.assertIn("HSL", invalid_channel.text)
+
+        unknown_channel = client.post(
+            "/render",
+            files={"video": ("source.mp4", b"not-a-video", "video/mp4")},
+            data={"hsl_adjustments_json": json.dumps({"زمردی": {"hue": 0, "saturation": 0, "lightness": 0}}, ensure_ascii=False)},
+        )
+        self.assertEqual(unknown_channel.status_code, 400)
+        self.assertIn("HSL", unknown_channel.text)
+
     def test_render_endpoint_with_music_and_persian_subtitles(self):
         ffmpeg = main.imageio_ffmpeg.get_ffmpeg_exe()
         with tempfile.TemporaryDirectory(prefix="avha-render-test-") as temp_dir:
@@ -350,16 +371,45 @@ class BackendRenderTests(unittest.TestCase):
                             "start_seconds": "0.25",
                             "end_seconds": "2.25",
                             "cut_ranges_json": "[[1.0,1.3]]",
-                            "aspect_ratio": "9:16",
+                            "aspect_ratio": "3:4",
                             "quality": "720p",
                             "canvas_mode": "fit",
                             "canvas_background": "خاکستری",
-                            "filter_preset": "سپیا",
+                            "filter_preset": "معماری لوکس",
+                            "filter_strength": "0.75",
                             "brightness": "0.08",
+                            "exposure": "0.25",
                             "contrast": "1.1",
+                            "highlights": "0.15",
+                            "shadows": "-0.1",
+                            "whites": "0.05",
+                            "blacks": "-0.05",
+                            "gamma": "1.05",
                             "saturation": "0.9",
+                            "vibrance": "0.12",
                             "warmth": "0.15",
+                            "tint": "0.08",
+                            "hue": "5",
                             "sharpness": "0.25",
+                            "clarity": "0.1",
+                            "dehaze": "0.1",
+                            "denoise": "0.15",
+                            "grain": "0.03",
+                            "fade": "0.02",
+                            "shadow_wheel": "0.06",
+                            "midtone_wheel": "0.02",
+                            "highlight_wheel": "-0.03",
+                            "curve_points_json": "[[0,0],[0.25,0.22],[0.5,0.55],[0.75,0.82],[1,1]]",
+                            "red_curve_points_json": "[[0,0],[0.25,0.20],[0.5,0.52],[0.75,0.85],[1,1]]",
+                            "green_curve_points_json": "[[0,0],[0.25,0.27],[0.5,0.50],[0.75,0.78],[1,1]]",
+                            "blue_curve_points_json": "[[0,0],[0.25,0.30],[0.5,0.48],[0.75,0.80],[1,1]]",
+                            "hsl_adjustments_json": json.dumps({
+                                "قرمز": {"hue": 4, "saturation": 0.08, "lightness": 0.02},
+                                "نارنجی": {"hue": -3, "saturation": 0.04, "lightness": 0.01},
+                                "آبی": {"hue": -6, "saturation": 0.12, "lightness": -0.02},
+                            }, ensure_ascii=False),
+                            "crop_rotation": "90",
+                            "crop_flip_horizontal": "true",
                             "vignette": "true",
                             "crop_x": "0.05",
                             "crop_y": "0.05",
@@ -404,7 +454,7 @@ class BackendRenderTests(unittest.TestCase):
                 probe_data = json.loads(probe.stdout)
                 self.assertAlmostEqual(float(probe_data["format"]["duration"]), 1.7, delta=0.15)
                 video_stream = next(stream for stream in probe_data["streams"] if stream.get("codec_name") == "h264")
-                self.assertEqual((video_stream["width"], video_stream["height"]), (720, 1280))
+                self.assertEqual((video_stream["width"], video_stream["height"]), (720, 960))
             finally:
                 main.BASE = previous_base
 
