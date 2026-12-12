@@ -1,7 +1,7 @@
 name: knuaf_ai_studio
 description: AVHA - AI Content Studio
 publish_to: "none"
-version: 1.3.0+4
+version: 1.4.0+5
 
 environment:
   sdk: ">=3.12.0 <4.0.0"
@@ -9,7 +9,6 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-
   cupertino_icons: ^1.0.8
   file_picker: ^12.3.0
   video_player: ^2.14.1
