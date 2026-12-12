@@ -23,7 +23,7 @@ from pydantic import BaseModel, Field
 # SETTINGS
 # =====================================
 
-VERSION = "0.8.2"
+VERSION = "0.9.0"
 
 APP_NAME = "AVHA AI STUDIO"
 
@@ -836,20 +836,24 @@ async def text_to_speech(request: TTSRequest):
 
 ASPECT_SIZES = {
     "720p": {
-        "9:16": (720, 1280), "16:9": (1280, 720),
-        "1:1": (720, 720), "4:5": (720, 900),
+        "9:16": (720, 1280), "16:9": (1280, 720), "1:1": (720, 720),
+        "4:5": (720, 900), "3:4": (720, 960), "4:3": (960, 720),
+        "3:2": (1080, 720), "2:3": (720, 1080), "21:9": (1680, 720),
     },
     "1080p": {
-        "9:16": (1080, 1920), "16:9": (1920, 1080),
-        "1:1": (1080, 1080), "4:5": (1080, 1350),
+        "9:16": (1080, 1920), "16:9": (1920, 1080), "1:1": (1080, 1080),
+        "4:5": (1080, 1350), "3:4": (810, 1080), "4:3": (1440, 1080),
+        "3:2": (1620, 1080), "2:3": (720, 1080), "21:9": (1920, 824),
     },
     "2K": {
-        "9:16": (1440, 2560), "16:9": (2560, 1440),
-        "1:1": (1440, 1440), "4:5": (1440, 1800),
+        "9:16": (1440, 2560), "16:9": (2560, 1440), "1:1": (1440, 1440),
+        "4:5": (1440, 1800), "3:4": (1080, 1440), "4:3": (1920, 1440),
+        "3:2": (2160, 1440), "2:3": (960, 1440), "21:9": (2560, 1098),
     },
     "4K": {
-        "9:16": (2160, 3840), "16:9": (3840, 2160),
-        "1:1": (2160, 2160), "4:5": (2160, 2700),
+        "9:16": (2160, 3840), "16:9": (3840, 2160), "1:1": (2160, 2160),
+        "4:5": (2160, 2700), "3:4": (1620, 2160), "4:3": (2880, 2160),
+        "3:2": (3240, 2160), "2:3": (1440, 2160), "21:9": (3840, 1648),
     },
 }
 
@@ -1226,12 +1230,38 @@ async def render_video(
     canvas_mode: str = Form("fill"),
     canvas_background: str = Form("مشکی"),
     filter_preset: str = Form("بدون فیلتر"),
+    filter_strength: float = Form(1.0),
     brightness: float = Form(0.0),
+    exposure: float = Form(0.0),
     contrast: float = Form(1.0),
+    highlights: float = Form(0.0),
+    shadows: float = Form(0.0),
+    whites: float = Form(0.0),
+    blacks: float = Form(0.0),
+    gamma: float = Form(1.0),
     saturation: float = Form(1.0),
+    vibrance: float = Form(0.0),
     warmth: float = Form(0.0),
+    tint: float = Form(0.0),
+    hue: float = Form(0.0),
     sharpness: float = Form(0.0),
+    clarity: float = Form(0.0),
+    dehaze: float = Form(0.0),
+    denoise: float = Form(0.0),
+    grain: float = Form(0.0),
+    fade: float = Form(0.0),
+    shadow_wheel: float = Form(0.0),
+    midtone_wheel: float = Form(0.0),
+    highlight_wheel: float = Form(0.0),
+    curve_points_json: str = Form("[]"),
+    red_curve_points_json: str = Form("[]"),
+    green_curve_points_json: str = Form("[]"),
+    blue_curve_points_json: str = Form("[]"),
+    hsl_adjustments_json: str = Form("{}"),
     vignette: bool = Form(False),
+    crop_rotation: int = Form(0),
+    crop_flip_horizontal: bool = Form(False),
+    crop_flip_vertical: bool = Form(False),
     crop_x: float = Form(0.0),
     crop_y: float = Form(0.0),
     crop_width: float = Form(1.0),
@@ -1244,25 +1274,95 @@ async def render_video(
     if canvas_background not in ("مشکی", "سفید", "خاکستری"):
         canvas_background = "مشکی"
     allowed_filter_presets = {
-        "بدون فیلتر", "زنده", "سینمایی", "گرم", "سرد", "سیاه‌وسفید",
-        "سپیا", "قدیمی", "روشن", "نوآر",
+        "بدون فیلتر", "طبیعی شفاف", "پوست طبیعی", "زنده", "پررنگ", "سینمایی",
+        "Teal & Orange", "موودی", "دراماتیک", "هالیوودی", "گرم", "طلایی", "سرد",
+        "آبی یخی", "سیاه‌وسفید", "نوآر", "سپیا", "آنالوگ", "فیلم ۸۰", "فیلم ۹۰",
+        "نوستالژی ۲۰۱۶", "پولاروید", "فید مات", "Y2K", "نئون", "سایبر", "گلیچ رنگی",
+        "پاستلی", "رویایی", "روشن", "معماری لوکس", "نور گرم داخلی", "سفید مینیمال",
+        "جزئیات مصالح", "کنتراست معماری",
     }
     if filter_preset not in allowed_filter_presets:
         filter_preset = "بدون فیلتر"
-    numeric_adjustments = (brightness, contrast, saturation, warmth, sharpness,
-                           crop_x, crop_y, crop_width, crop_height)
+    numeric_adjustments = (
+        filter_strength, brightness, exposure, contrast, highlights, shadows, whites,
+        blacks, gamma, saturation, vibrance, warmth, tint, hue, sharpness, clarity,
+        dehaze, denoise, grain, fade, shadow_wheel, midtone_wheel, highlight_wheel,
+        crop_x, crop_y, crop_width, crop_height,
+    )
     if not all(math.isfinite(value) for value in numeric_adjustments):
         raise HTTPException(status_code=400, detail="Invalid image adjustment values")
-    if not (-1.0 <= brightness <= 1.0):
-        raise HTTPException(status_code=400, detail="Brightness must be between -1 and 1")
-    if not (0.5 <= contrast <= 2.0):
-        raise HTTPException(status_code=400, detail="Contrast must be between 0.5 and 2")
-    if not (0.0 <= saturation <= 2.0):
-        raise HTTPException(status_code=400, detail="Saturation must be between 0 and 2")
-    if not (-1.0 <= warmth <= 1.0):
-        raise HTTPException(status_code=400, detail="Warmth must be between -1 and 1")
-    if not (0.0 <= sharpness <= 1.0):
-        raise HTTPException(status_code=400, detail="Sharpness must be between 0 and 1")
+    if not (0 <= filter_strength <= 1 and -1 <= brightness <= 1 and -2 <= exposure <= 2):
+        raise HTTPException(status_code=400, detail="Invalid filter strength, brightness or exposure")
+    if not (.5 <= contrast <= 2 and .5 <= gamma <= 2.5):
+        raise HTTPException(status_code=400, detail="Contrast and gamma must be in supported ranges")
+    if not (0 <= saturation <= 2 and -1 <= vibrance <= 1):
+        raise HTTPException(status_code=400, detail="Invalid saturation or vibrance")
+    if not all(-1 <= value <= 1 for value in (highlights, shadows, whites, blacks, warmth, tint,
+                                               shadow_wheel, midtone_wheel, highlight_wheel)):
+        raise HTTPException(status_code=400, detail="Color adjustments must be between -1 and 1")
+    if not (-180 <= hue <= 180):
+        raise HTTPException(status_code=400, detail="Hue must be between -180 and 180")
+    if not all(0 <= value <= 1 for value in (sharpness, clarity, dehaze, denoise, grain, fade)):
+        raise HTTPException(status_code=400, detail="Detail and effects values must be between 0 and 1")
+    if crop_rotation not in (0, 90, 180, 270):
+        raise HTTPException(status_code=400, detail="Crop rotation must be 0, 90, 180 or 270")
+    def parse_curve_points(raw_json: str, label: str) -> list[tuple[float, float]]:
+        try:
+            raw_points = json.loads(raw_json)
+        except json.JSONDecodeError:
+            raise HTTPException(status_code=400, detail=f"Invalid {label} curve points JSON")
+        if not isinstance(raw_points, list):
+            raise HTTPException(status_code=400, detail=f"{label} curve points must be a list")
+        parsed = []
+        for item in raw_points:
+            if not isinstance(item, (list, tuple)) or len(item) != 2:
+                raise HTTPException(status_code=400, detail="Each curve point must contain x and y")
+            try:
+                x_value, y_value = float(item[0]), float(item[1])
+            except (TypeError, ValueError):
+                raise HTTPException(status_code=400, detail="Invalid curve point")
+            if not (math.isfinite(x_value) and math.isfinite(y_value) and 0 <= x_value <= 1 and 0 <= y_value <= 1):
+                raise HTTPException(status_code=400, detail="Curve points must be normalized between 0 and 1")
+            if parsed and x_value <= parsed[-1][0]:
+                raise HTTPException(status_code=400, detail="Curve point positions must be strictly increasing")
+            parsed.append((x_value, y_value))
+        if parsed and (len(parsed) < 2 or len(parsed) > 8):
+            raise HTTPException(status_code=400, detail="Provide between 2 and 8 curve points")
+        return parsed
+
+    curve_points = parse_curve_points(curve_points_json, "master")
+    red_curve_points = parse_curve_points(red_curve_points_json, "red")
+    green_curve_points = parse_curve_points(green_curve_points_json, "green")
+    blue_curve_points = parse_curve_points(blue_curve_points_json, "blue")
+
+    try:
+        raw_hsl_adjustments = json.loads(hsl_adjustments_json)
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid HSL adjustments JSON")
+    if not isinstance(raw_hsl_adjustments, dict):
+        raise HTTPException(status_code=400, detail="HSL adjustments must be an object")
+    hsl_flag_map = {
+        "قرمز": "r", "نارنجی": "r+y", "زرد": "y", "سبز": "g",
+        "فیروزه‌ای": "c", "آبی": "b", "بنفش": "b+m", "سرخابی": "m",
+    }
+    hsl_adjustments = []
+    for channel_name, values in raw_hsl_adjustments.items():
+        if channel_name not in hsl_flag_map:
+            raise HTTPException(status_code=400, detail="Unknown HSL color channel")
+        if not isinstance(values, dict):
+            raise HTTPException(status_code=400, detail="HSL channel values must be an object")
+        try:
+            channel_hue = float(values.get("hue", 0))
+            channel_saturation = float(values.get("saturation", 0))
+            channel_lightness = float(values.get("lightness", 0))
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="Invalid HSL channel values")
+        if not all(math.isfinite(v) for v in (channel_hue, channel_saturation, channel_lightness)):
+            raise HTTPException(status_code=400, detail="HSL values must be finite")
+        if not (-180 <= channel_hue <= 180 and -1 <= channel_saturation <= 1 and -1 <= channel_lightness <= 1):
+            raise HTTPException(status_code=400, detail="HSL values are outside supported ranges")
+        if abs(channel_hue) > 0.001 or abs(channel_saturation) > 0.001 or abs(channel_lightness) > 0.001:
+            hsl_adjustments.append((hsl_flag_map[channel_name], channel_hue, channel_saturation, channel_lightness))
     if not (0 <= crop_x <= .9 and 0 <= crop_y <= .9 and
             .1 <= crop_width <= 1 and .1 <= crop_height <= 1 and
             crop_x + crop_width <= 1.0001 and crop_y + crop_height <= 1.0001):
@@ -1426,8 +1526,7 @@ async def render_video(
             concat_inputs = "".join(f"[v{index}]" for index in range(len(cuts)))
             video_parts.append(f"{concat_inputs}concat=n={len(cuts)}:v=1:a=0[vcut]")
             video_base = "[vcut]"
-        # Apply the user's manual crop before canvas sizing. Coordinates are
-        # normalized to the source frame, then rounded to even pixels for H.264.
+        # Apply the manual crop before the social-media canvas sizing.
         video_filters = [
             "crop="
             f"w=trunc(iw*{crop_width:.5f}/2)*2:"
@@ -1435,32 +1534,126 @@ async def render_video(
             f"x=trunc(iw*{crop_x:.5f}/2)*2:"
             f"y=trunc(ih*{crop_y:.5f}/2)*2",
         ]
+        if crop_rotation == 90:
+            video_filters.append("transpose=cclock")
+        elif crop_rotation == 180:
+            video_filters.extend(["hflip", "vflip"])
+        elif crop_rotation == 270:
+            video_filters.append("transpose=clock")
+        if crop_flip_horizontal:
+            video_filters.append("hflip")
+        if crop_flip_vertical:
+            video_filters.append("vflip")
 
-        # Preset filters are kept server-side as a strict allow-list; clients
-        # cannot inject arbitrary FFmpeg expressions.
-        preset_filters = {
-            "بدون فیلتر": [],
-            "زنده": ["eq=contrast=1.12:saturation=1.35"],
-            "سینمایی": ["eq=contrast=1.16:saturation=0.82", "colorbalance=rs=0.04:bs=-0.04"],
-            "گرم": ["colorbalance=rs=0.12:gs=0.03:bs=-0.12"],
-            "سرد": ["colorbalance=rs=-0.10:gs=0.01:bs=0.12"],
-            "سیاه‌وسفید": ["hue=s=0", "eq=contrast=1.08"],
-            "سپیا": ["colorchannelmixer=.393:.769:.189:0:.349:.686:.168:0:.272:.534:.131"],
-            "قدیمی": ["eq=brightness=0.035:contrast=0.92:saturation=0.72", "colorbalance=rs=0.06:bs=-0.04"],
-            "روشن": ["eq=brightness=0.10:contrast=1.02"],
-            "نوآر": ["hue=s=0", "eq=contrast=1.30:brightness=-0.025"],
+        # A controlled preset library: filter names are allow-listed above;
+        # every preset resolves to safe numeric adjustments, never raw FFmpeg text.
+        looks = {
+            "بدون فیلتر": (0.00, 1.00, 1.00, 0.00),
+            "طبیعی شفاف": (0.015, 1.04, 1.08, 0.00),
+            "پوست طبیعی": (0.015, 1.02, 0.92, 0.05),
+            "زنده": (0.00, 1.12, 1.35, 0.00),
+            "پررنگ": (-0.01, 1.22, 1.28, 0.00),
+            "سینمایی": (-0.01, 1.16, 0.82, 0.10),
+            "Teal & Orange": (-0.01, 1.15, 1.08, 0.10),
+            "موودی": (-0.04, 1.24, 0.78, -0.04),
+            "دراماتیک": (-0.025, 1.35, 0.92, -0.03),
+            "هالیوودی": (0.015, 1.12, 1.06, 0.04),
+            "گرم": (0.01, 1.02, 1.03, 0.24),
+            "طلایی": (0.025, 1.08, 1.08, 0.30),
+            "سرد": (0.00, 1.03, 0.96, -0.23),
+            "آبی یخی": (0.02, 1.10, 0.90, -0.35),
+            "سیاه‌وسفید": (0.00, 1.08, 0.00, 0.00),
+            "نوآر": (-0.025, 1.30, 0.06, 0.00),
+            "سپیا": (0.02, 1.03, 0.58, 0.34),
+            "آنالوگ": (0.025, 0.94, 0.82, 0.12),
+            "فیلم ۸۰": (0.02, 0.96, 0.92, 0.16),
+            "فیلم ۹۰": (0.00, 1.04, 0.86, 0.06),
+            "نوستالژی ۲۰۱۶": (0.02, 1.08, 1.12, 0.08),
+            "پولاروید": (0.04, 0.90, 0.78, 0.08),
+            "فید مات": (0.035, 0.88, 0.82, 0.04),
+            "Y2K": (0.025, 1.08, 1.18, -0.03),
+            "نئون": (0.00, 1.20, 1.55, -0.08),
+            "سایبر": (-0.015, 1.24, 1.35, -0.18),
+            "گلیچ رنگی": (0.00, 1.16, 1.30, 0.02),
+            "پاستلی": (0.05, 0.91, 0.78, 0.06),
+            "رویایی": (0.06, 0.92, 0.88, 0.10),
+            "روشن": (0.10, 1.02, 1.00, 0.02),
+            "معماری لوکس": (0.015, 1.12, 1.02, 0.05),
+            "نور گرم داخلی": (0.025, 1.05, 1.04, 0.18),
+            "سفید مینیمال": (0.06, 1.04, 0.84, 0.02),
+            "جزئیات مصالح": (0.00, 1.20, 1.04, 0.00),
+            "کنتراست معماری": (-0.01, 1.24, 0.92, 0.00),
         }
-        video_filters.extend(preset_filters[filter_preset])
+        preset_brightness, preset_contrast, preset_saturation, preset_warmth = looks[filter_preset]
+        preset_brightness *= filter_strength
+        preset_contrast = 1.0 + (preset_contrast - 1.0) * filter_strength
+        preset_saturation = 1.0 + (preset_saturation - 1.0) * filter_strength
+        preset_warmth *= filter_strength
+
+        final_brightness = max(-1.0, min(1.0, brightness + preset_brightness + exposure * 0.20 +
+                                          highlights * 0.035 + shadows * 0.035 + whites * 0.025 +
+                                          blacks * 0.025 + fade * 0.02))
+        final_contrast = max(0.1, min(3.0, contrast * preset_contrast *
+                                      (1 + clarity * 0.10 + dehaze * 0.12)))
+        final_saturation = max(0.0, min(3.0, saturation * preset_saturation + vibrance * 0.18))
+        final_gamma = max(0.35, min(2.5, gamma * (1 + shadows * 0.08 - highlights * 0.05)))
         video_filters.append(
-            f"eq=brightness={brightness:.5f}:contrast={contrast:.5f}:saturation={saturation:.5f}"
+            f"eq=brightness={final_brightness:.5f}:contrast={final_contrast:.5f}:"
+            f"saturation={final_saturation:.5f}:gamma={final_gamma:.5f}"
         )
-        if abs(warmth) > 0.001:
-            red_shift = warmth * 0.15
-            blue_shift = -warmth * 0.15
-            video_filters.append(f"colorbalance=rs={red_shift:.5f}:bs={blue_shift:.5f}")
-        if sharpness > 0.001:
-            amount = sharpness * 1.2
-            video_filters.append(f"unsharp=5:5:{amount:.4f}:5:5:0.0")
+        combined_warmth = max(-1.0, min(1.0, warmth + preset_warmth + shadow_wheel * .06 +
+                                        midtone_wheel * .06 + highlight_wheel * .06))
+        if abs(combined_warmth) > 0.001 or abs(tint) > 0.001:
+            red_shift = combined_warmth * 0.15
+            blue_shift = -combined_warmth * 0.15
+            green_shift = tint * -0.12
+            video_filters.append(
+                f"colorbalance=rs={red_shift:.5f}:gs={green_shift:.5f}:bs={blue_shift:.5f}"
+            )
+        # Apply the three color-wheel controls to their corresponding tonal zones.
+        if abs(shadow_wheel) > .001 or abs(shadows) > .001 or abs(blacks) > .001:
+            v = max(-.25, min(.25, shadow_wheel * .12 + shadows * .08 - blacks * .04))
+            video_filters.append(f"colorbalance=rs={v:.5f}:gs={-v * .25:.5f}:bs={-v:.5f}")
+        if abs(midtone_wheel) > .001:
+            v = max(-.25, min(.25, midtone_wheel * .12))
+            video_filters.append(f"colorbalance=rm={v:.5f}:gm={-v * .25:.5f}:bm={-v:.5f}")
+        if abs(highlight_wheel) > .001 or abs(highlights) > .001 or abs(whites) > .001:
+            v = max(-.25, min(.25, highlight_wheel * .12 + highlights * .06 + whites * .04))
+            video_filters.append(f"colorbalance=rh={v:.5f}:gh={-v * .25:.5f}:bh={-v:.5f}")
+        curve_options = []
+        for curve_name, curve_data in (
+            ("master", curve_points), ("red", red_curve_points),
+            ("green", green_curve_points), ("blue", blue_curve_points),
+        ):
+            if curve_data:
+                curve_expression = " ".join(f"{x_value:.4f}/{y_value:.4f}" for x_value, y_value in curve_data)
+                curve_options.append(f"{curve_name}='{curve_expression}'")
+        if curve_options:
+            video_filters.append("curves=" + ":".join(curve_options))
+        for color_flags, channel_hue, channel_saturation, channel_lightness in hsl_adjustments:
+            video_filters.append(
+                f"huesaturation=colors={color_flags}:hue={channel_hue:.4f}:"
+                f"saturation={channel_saturation:.4f}:intensity={channel_lightness:.4f}:"
+                "strength=100:lightness=1"
+            )
+        if abs(hue) > 0.01:
+            video_filters.append(f"hue=h={hue:.4f}")
+        if abs(vibrance) > .001:
+            video_filters.append(f"vibrance=intensity={max(-1.0, min(1.0, vibrance)):.4f}")
+        if denoise > 0.001:
+            luma_spatial = denoise * 6.0
+            chroma_spatial = denoise * 4.0
+            luma_temporal = denoise * 4.5
+            chroma_temporal = denoise * 3.0
+            video_filters.append(
+                f"hqdn3d={luma_spatial:.3f}:{chroma_spatial:.3f}:"
+                f"{luma_temporal:.3f}:{chroma_temporal:.3f}"
+            )
+        detail_amount = min(1.0, sharpness + clarity * .7 + dehaze * .25)
+        if detail_amount > 0.001:
+            video_filters.append(f"unsharp=5:5:{detail_amount * 1.2:.4f}:5:5:0.0")
+        if grain > .001:
+            video_filters.append(f"noise=alls={grain * 18:.3f}:allf=t+u")
         if vignette:
             video_filters.append("vignette=PI/4")
 
